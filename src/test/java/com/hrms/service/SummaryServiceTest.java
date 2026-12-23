@@ -1,0 +1,152 @@
+package com.hrms.service;
+
+import com.hrms.dao.SummaryDao;
+import com.hrms.exception.AccessDeniedException;
+import com.hrms.model.AccessGrant;
+import com.hrms.model.Allergy;
+import com.hrms.model.ChronicCondition;
+import com.hrms.model.Doctor;
+import com.hrms.model.DoctorNote;
+import com.hrms.model.DoctorSummary;
+import com.hrms.model.Gender;
+import com.hrms.model.GrantType;
+import com.hrms.model.HistoryRow;
+import com.hrms.model.LabResult;
+import com.hrms.model.Patient;
+import com.hrms.model.PatientSummary;
+import com.hrms.model.Prescription;
+import com.hrms.model.RecordType;
+import com.hrms.model.Role;
+import com.hrms.model.User;
+import com.hrms.model.Vaccination;
+import com.hrms.model.Visit;
+import com.hrms.service.fake.FakeAuditDao;
+import com.hrms.service.fake.FakeConsentDao;
+import com.hrms.service.fake.FakeDoctorDao;
+import com.hrms.service.fake.FakePatientDao;
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class SummaryServiceTest {
+
+    private RecordingSummaryDao summaryDao;
+    private FakeConsentDao consentDao;
+    private FakeAuditDao auditDao;
+    private SummaryService summaryService;
+    private User drRaoUser;
+    private User patientUser;
+    private Patient patient;
+
+    @BeforeEach
+    void setUp() {
+        summaryDao = new RecordingSummaryDao();
+        FakePatientDao patientDao = new FakePatientDao();
+        FakeDoctorDao doctorDao = new FakeDoctorDao();
+        consentDao = new FakeConsentDao();
+        auditDao = new FakeAuditDao();
+        AuditService auditService = new AuditService(auditDao);
+        AccessPolicy policy = new AccessPolicy(consentDao, doctorDao, auditService);
+        summaryService = new SummaryService(summaryDao, patientDao, doctorDao, auditService, policy);
+
+        drRaoUser = new User();
+        drRaoUser.setUserId(2);
+        drRaoUser.setRole(Role.DOCTOR);
+
+        Doctor drRao = new Doctor();
+        drRao.setUserId(2);
+        drRao.setFullName("Dr. Rao");
+        doctorDao.add(drRao); // id 1
+
+        Doctor drMehta = new Doctor();
+        drMehta.setUserId(3);
+        drMehta.setFullName("Dr. Mehta");
+        doctorDao.add(drMehta); // id 2
+
+        patientUser = new User();
+        patientUser.setUserId(4);
+        patientUser.setRole(Role.PATIENT);
+
+        patient = new Patient();
+        patient.setUserId(4);
+        patient.setPatientCode("PAT-000001");
+        patient.setFullName("Asha Kumar");
+        patient.setDateOfBirth(LocalDate.of(1981, 4, 12));
+        patient.setGender(Gender.FEMALE);
+        patientDao.add(patient); // id 1
+    }
+
+    @Test
+    void listTreatingDoctorsRequiresActiveGrant() {
+        assertThrows(AccessDeniedException.class,
+                () -> summaryService.listTreatingDoctors(drRaoUser, 1, patient.getPatientId()));
+    }
+
+    @Test
+    void fullSummaryRequestsDataOnlyForSelectedTreatingDoctor_T4() {
+        AccessGrant g = new AccessGrant();
+        g.setPatientId(patient.getPatientId());
+        g.setDoctorId(1);
+        g.setGrantType(GrantType.STANDARD);
+        consentDao.insert(g);
+
+        PatientSummary summary = summaryService.fullSummary(drRaoUser, 1, patient.getPatientId(), 2);
+
+        assertEquals(2, summaryDao.lastRequestedDoctorId);
+        assertEquals("Dr. Mehta", summary.getTreatingDoctor().getFullName());
+        assertEquals("VIEW_SUMMARY", auditDao.entries.get(0).getAction());
+    }
+
+    @Test
+    void patientOwnSummaryCombinesAllDoctorsAndSharedNotesOnly() {
+        PatientSummary summary = summaryService.patientOwnSummary(patientUser, patient.getPatientId());
+        assertNull(summaryDao.lastRequestedDoctorId);
+        assertEquals(1, summary.getSharedNotes().size());
+    }
+
+    private static class RecordingSummaryDao implements SummaryDao {
+        Integer lastRequestedDoctorId;
+
+        @Override public List<DoctorSummary> findTreatingDoctors(int patientId) { return List.of(); }
+        @Override public List<Allergy> findActiveAllergies(int patientId, Integer doctorId) {
+            lastRequestedDoctorId = doctorId;
+            return List.of();
+        }
+        @Override public List<ChronicCondition> findActiveConditions(int patientId, Integer doctorId) {
+            lastRequestedDoctorId = doctorId;
+            return List.of();
+        }
+        @Override public List<Prescription> findCurrentMedications(int patientId, Integer doctorId) {
+            lastRequestedDoctorId = doctorId;
+            return List.of();
+        }
+        @Override public List<Visit> findRecentVisits(int patientId, Integer doctorId, int limit) {
+            lastRequestedDoctorId = doctorId;
+            return List.of();
+        }
+        @Override public List<LabResult> findRecentLabs(int patientId, Integer doctorId, int limit) {
+            lastRequestedDoctorId = doctorId;
+            return List.of();
+        }
+        @Override public List<Vaccination> findVaccinations(int patientId, Integer doctorId) {
+            lastRequestedDoctorId = doctorId;
+            return List.of();
+        }
+        @Override public List<DoctorNote> findSharedNotes(int patientId) {
+            DoctorNote n = new DoctorNote();
+            n.setNoteText("Shared advice");
+            n.setSharedWithPatient(true);
+            return List.of(n);
+        }
+        @Override public List<HistoryRow> findHistory(int patientId, Integer doctorId, RecordType type,
+                                                       LocalDate from, LocalDate to) {
+            lastRequestedDoctorId = doctorId;
+            return List.of();
+        }
+    }
+}
