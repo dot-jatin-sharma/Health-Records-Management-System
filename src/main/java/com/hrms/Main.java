@@ -13,10 +13,13 @@ import com.hrms.dao.jdbc.JdbcUserDao;
 import com.hrms.service.AccessPolicy;
 import com.hrms.service.AuditService;
 import com.hrms.service.AuthService;
+import com.hrms.service.ConsentService;
+import com.hrms.service.PatientService;
 import com.hrms.service.UserService;
 import com.hrms.ui.AdminMenu;
 import com.hrms.ui.AuthMenu;
 import com.hrms.ui.ConsoleIO;
+import com.hrms.ui.PatientMenu;
 import com.hrms.util.AppLogger;
 import com.hrms.util.Database;
 import java.util.logging.Logger;
@@ -56,10 +59,15 @@ public class Main {
         AccessPolicy accessPolicy = new AccessPolicy(consentDao, doctorDao, auditService);
         AuthService authService = new AuthService(userDao, patientDao, doctorDao, auditService);
         UserService userService = new UserService(userDao, doctorDao, patientDao, auditService, accessPolicy);
+        PatientService patientService = new PatientService(patientDao, userDao, auditService, accessPolicy);
+        ConsentService consentService = new ConsentService(
+                consentDao, doctorDao, patientDao, userDao, auditService, accessPolicy);
 
         ConsoleIO io = new ConsoleIO();
         AdminMenu adminMenu = new AdminMenu(io, userService, auditService, authService);
+        PatientMenu patientMenu = new PatientMenu(io, patientService, consentService, auditService, authService);
         AuthMenu authMenu = new AuthMenu(io, authService, adminMenu);
+        authMenu.setPatientMenuHandler(patientMenu::show);
         authMenu.start();
 
         LOG.info("HRMS shutting down");
