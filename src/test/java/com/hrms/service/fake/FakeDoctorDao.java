@@ -1,6 +1,7 @@
 package com.hrms.service.fake;
 
 import com.hrms.dao.DoctorDao;
+import com.hrms.exception.DuplicateException;
 import com.hrms.model.Doctor;
 import java.sql.Connection;
 import java.util.ArrayList;
@@ -36,6 +37,10 @@ public class FakeDoctorDao implements DoctorDao {
 
     @Override
     public int insert(Connection conn, Doctor doctor) {
+        if (existsByLicense(doctor.getLicenseNumber())) {
+            throw new DuplicateException(
+                    "License number '" + doctor.getLicenseNumber() + "' is already registered.");
+        }
         doctor.setDoctorId(seq++);
         doctors.add(doctor);
         return doctor.getDoctorId();

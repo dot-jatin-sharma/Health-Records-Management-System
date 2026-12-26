@@ -19,6 +19,7 @@ import com.hrms.ui.AuthMenu;
 import com.hrms.ui.ConsoleIO;
 import com.hrms.util.AppLogger;
 import com.hrms.util.Database;
+import com.hrms.util.Tx;
 import java.util.logging.Logger;
 
 /**
@@ -52,10 +53,11 @@ public class Main {
         ConsentDao consentDao = new JdbcConsentDao();
         AuditDao auditDao = new JdbcAuditDao();
 
-        AuditService auditService = new AuditService(auditDao);
+        AuditService auditService = new AuditService(auditDao, patientDao);
         AccessPolicy accessPolicy = new AccessPolicy(consentDao, doctorDao, auditService);
-        AuthService authService = new AuthService(userDao, patientDao, doctorDao, auditService);
-        UserService userService = new UserService(userDao, doctorDao, patientDao, auditService, accessPolicy);
+        AuthService authService = new AuthService(userDao, patientDao, doctorDao, auditService, Tx::run);
+        UserService userService = new UserService(
+                userDao, doctorDao, patientDao, auditService, accessPolicy, Tx::run);
 
         ConsoleIO io = new ConsoleIO();
         AdminMenu adminMenu = new AdminMenu(io, userService, auditService, authService);

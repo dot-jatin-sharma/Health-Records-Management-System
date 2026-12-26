@@ -4,7 +4,6 @@ import com.hrms.dao.DoctorDao;
 import com.hrms.dao.PatientDao;
 import com.hrms.dao.UserDao;
 import com.hrms.exception.AccessDeniedException;
-import com.hrms.exception.DuplicateException;
 import com.hrms.exception.NotFoundException;
 import com.hrms.exception.ValidationException;
 import com.hrms.model.AuditAction;
@@ -14,10 +13,9 @@ import com.hrms.model.Patient;
 import com.hrms.model.PatientRegistration;
 import com.hrms.model.Role;
 import com.hrms.model.User;
-import com.hrms.util.DateUtil;
 import com.hrms.util.PasswordHasher;
 import com.hrms.util.Session;
-import com.hrms.util.Tx;
+import com.hrms.util.TxRunner;
 import com.hrms.util.Validator;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -30,21 +28,25 @@ public class AuthService {
 
     private static final int MAX_FAILED_ATTEMPTS = 5;
     private static final int LOCK_MINUTES = 15;
+    private static final String INVALID_CREDENTIALS_MSG = "Invalid username or password.";
 
     private final UserDao userDao;
     private final PatientDao patientDao;
     private final DoctorDao doctorDao;
     private final AuditService auditService;
+    private final TxRunner txRunner;
 
-    public AuthService(UserDao userDao, PatientDao patientDao, DoctorDao doctorDao, AuditService auditService) {
+    public AuthService(UserDao userDao, PatientDao patientDao, DoctorDao doctorDao,
+                       AuditService auditService, TxRunner txRunner) {
         this.userDao = userDao;
         this.patientDao = patientDao;
         this.doctorDao = doctorDao;
         this.auditService = auditService;
+        this.txRunner = txRunner;
     }
 
     /**
-     * Authenticates a user, enforces active status and lockout, and initializes Session
+     * Authenticates a user, enforces active status, lockout, and profile presence, and initializes Session
      * (FR-1.1, FR-1.3, BR-03, BR-04, T2).
      */
     public User login(String username, char[] password) {
@@ -52,17 +54,18 @@ public class AuthService {
         User user = userDao.findByUsername(cleanUsername).orElse(null);
         if (user == null) {
             auditService.record(null, null, AuditAction.LOGIN_FAILED, "user", null, "UNKNOWN_USER");
-            throw new AccessDeniedException("Invalid username or password.");
+            throw new AccessDeniedException(INVALID_CREDENTIALS_MSG);
         }
         if (!user.isActive()) {
-            auditService.record(user.getUserId(), null, AuditAction.LOGIN_FAILED, "user", user.getUserId(), "INACTIVE");
-            throw new AccessDeniedException("Account is deactivated. Contact administrator.");
+            auditService.record(user.getUserId(), null, AuditAction.LOGIN_FAILED,
+                    "user", user.getUserId(), "INACTIVE");
+            throw new AccessDeniedException(INVALID_CREDENTIALS_MSG);
         }
         LocalDateTime now = LocalDateTime.now();
         if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(now)) {
-            auditService.record(user.getUserId(), null, AuditAction.LOGIN_FAILED, "user", user.getUserId(), "LOCKED");
-            throw new AccessDeniedException("Account is locked until "
-                    + DateUtil.formatDateTime(user.getLockedUntil()) + ".");
+            auditService.record(user.getUserId(), null, AuditAction.LOGIN_FAILED,
+                    "user", user.getUserId(), "LOCKED");
+            throw new AccessDeniedException(INVALID_CREDENTIALS_MSG);
         }
 
         if (!PasswordHasher.verify(password, user.getPasswordHash())) {
@@ -70,24 +73,32 @@ public class AuthService {
             LocalDateTime lockedUntil = attempts >= MAX_FAILED_ATTEMPTS ? now.plusMinutes(LOCK_MINUTES) : null;
             userDao.updateLoginFailure(user.getUserId(), attempts, lockedUntil);
             auditService.record(user.getUserId(), null, AuditAction.LOGIN_FAILED,
-                    "user", user.getUserId(), lockedUntil != null ? "LOCKED_AT_5" : "BAD_PASSWORD");
-            if (lockedUntil != null) {
-                throw new AccessDeniedException("Too many failed attempts. Account locked for 15 minutes.");
+                    "user", user.getUserId(), "WRONG_PASSWORD");
+            throw new AccessDeniedException(INVALID_CREDENTIALS_MSG);
+        }
+
+        Integer doctorId = null;
+        Integer patientId = null;
+        if (user.getRole() == Role.DOCTOR) {
+            doctorId = doctorDao.findByUserId(user.getUserId()).map(Doctor::getDoctorId).orElse(null);
+            if (doctorId == null) {
+                auditService.record(user.getUserId(), null, AuditAction.LOGIN_FAILED,
+                        "user", user.getUserId(), "MISSING_DOCTOR_PROFILE");
+                throw new AccessDeniedException("Doctor profile not found. Contact administrator.");
             }
-            throw new AccessDeniedException("Invalid username or password.");
+        } else if (user.getRole() == Role.PATIENT) {
+            patientId = patientDao.findByUserId(user.getUserId()).map(Patient::getPatientId).orElse(null);
+            if (patientId == null) {
+                auditService.record(user.getUserId(), null, AuditAction.LOGIN_FAILED,
+                        "user", user.getUserId(), "MISSING_PATIENT_PROFILE");
+                throw new AccessDeniedException("Patient profile not found. Contact administrator.");
+            }
         }
 
         userDao.updateLoginSuccess(user.getUserId(), now);
         user.setFailedAttempts(0);
         user.setLockedUntil(null);
         user.setLastLogin(now);
-
-        Integer doctorId = user.getRole() == Role.DOCTOR
-                ? doctorDao.findByUserId(user.getUserId()).map(Doctor::getDoctorId).orElse(null)
-                : null;
-        Integer patientId = user.getRole() == Role.PATIENT
-                ? patientDao.findByUserId(user.getUserId()).map(Patient::getPatientId).orElse(null)
-                : null;
 
         Session.set(user, doctorId, patientId);
         auditService.record(user.getUserId(), patientId, AuditAction.LOGIN, "user", user.getUserId(), null);
@@ -106,9 +117,12 @@ public class AuthService {
     }
 
     /**
-     * Changes the user's password after verifying the current password (FR-1.5, FR-1.6, BR-02).
+     * Changes the acting user's own password after verifying the current password (FR-1.5, FR-1.6, BR-02).
      */
-    public void changePassword(int userId, char[] currentPassword, char[] newPassword) {
+    public void changePassword(User actingUser, int userId, char[] currentPassword, char[] newPassword) {
+        if (actingUser == null || actingUser.getUserId() != userId) {
+            throw new AccessDeniedException("You can change only your own password.");
+        }
         User user = userDao.findById(userId)
                 .orElseThrow(() -> new NotFoundException("User not found."));
         if (!PasswordHasher.verify(currentPassword, user.getPasswordHash())) {
@@ -141,17 +155,10 @@ public class AuthService {
         String ecName = Validator.validateOptionalText(reg.getEmergencyContactName(), "Emergency contact name", 100);
         String ecPhone = Validator.validatePhone(reg.getEmergencyContactPhone(), false);
 
-        if (userDao.existsByUsername(username)) {
-            throw new DuplicateException("Username '" + username + "' is already taken.");
-        }
-        if (userDao.existsByEmail(email, null)) {
-            throw new DuplicateException("Email '" + email + "' is already registered.");
-        }
-
         String hash = PasswordHasher.hash(reg.getPassword());
         Arrays.fill(reg.getPassword(), '\0');
 
-        return Tx.run(conn -> {
+        return txRunner.run(conn -> {
             User user = new User();
             user.setUsername(username);
             user.setPasswordHash(hash);

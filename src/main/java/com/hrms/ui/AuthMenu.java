@@ -8,6 +8,7 @@ import com.hrms.model.PatientRegistration;
 import com.hrms.model.User;
 import com.hrms.service.AuthService;
 import com.hrms.util.Session;
+import java.util.Arrays;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -67,7 +68,12 @@ public class AuthMenu {
     private void handleLogin() {
         String username = io.readString("Username", true, 30);
         char[] password = io.readPassword("Password");
-        User user = authService.login(username, password);
+        User user;
+        try {
+            user = authService.login(username, password);
+        } finally {
+            Arrays.fill(password, '\0');
+        }
         io.println("Welcome, " + user.getUsername() + " (" + user.getRole() + ").");
 
         if (user.isMustChangePassword()) {
@@ -98,14 +104,17 @@ public class AuthMenu {
 
     private void forcePasswordChange(User user) {
         while (true) {
+            char[] current = io.readPassword("Current Password");
+            char[] next = io.readPassword("New Password");
             try {
-                char[] current = io.readPassword("Current Password");
-                char[] next = io.readPassword("New Password");
-                authService.changePassword(user.getUserId(), current, next);
+                authService.changePassword(user, user.getUserId(), current, next);
                 io.println("Password changed successfully.");
                 return;
             } catch (AppException e) {
                 io.println("Error: " + e.getMessage());
+            } finally {
+                Arrays.fill(current, '\0');
+                Arrays.fill(next, '\0');
             }
         }
     }
@@ -127,10 +136,15 @@ public class AuthMenu {
         reg.setEmergencyContactPhone(io.readString("Emergency Contact Phone (optional)", false, 16));
         reg.setEmail(io.readString("Email", true, 100));
         reg.setUsername(io.readString("Username", true, 30));
-        reg.setPassword(io.readPassword("Password"));
+        char[] password = io.readPassword("Password");
+        reg.setPassword(password);
 
-        Patient patient = authService.selfRegisterPatient(reg);
-        io.println("Registration successful! Your Patient ID is: " + patient.getPatientCode());
-        Session.clear();
+        try {
+            Patient patient = authService.selfRegisterPatient(reg);
+            io.println("Registration successful! Your Patient ID is: " + patient.getPatientCode());
+            Session.clear();
+        } finally {
+            Arrays.fill(password, '\0');
+        }
     }
 }

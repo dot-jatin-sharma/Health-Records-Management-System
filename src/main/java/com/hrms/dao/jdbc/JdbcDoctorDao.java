@@ -2,6 +2,7 @@ package com.hrms.dao.jdbc;
 
 import com.hrms.dao.DoctorDao;
 import com.hrms.exception.AppException;
+import com.hrms.exception.DuplicateException;
 import com.hrms.model.Doctor;
 import com.hrms.util.Database;
 import java.sql.Connection;
@@ -79,6 +80,10 @@ public class JdbcDoctorDao implements DoctorDao {
             doctor.setDoctorId(id);
             return id;
         } catch (SQLException e) {
+            if (JdbcUtil.isUniqueViolation(e)) {
+                throw new DuplicateException(
+                        "License number '" + doctor.getLicenseNumber() + "' is already registered.");
+            }
             LOG.log(Level.SEVERE, "Error inserting doctor", e);
             throw new AppException("Operation failed, please try again", e);
         }

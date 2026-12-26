@@ -3,22 +3,21 @@ package com.hrms.service;
 import com.hrms.dao.DoctorDao;
 import com.hrms.dao.PatientDao;
 import com.hrms.dao.UserDao;
-import com.hrms.exception.DuplicateException;
 import com.hrms.exception.NotFoundException;
 import com.hrms.exception.ValidationException;
 import com.hrms.model.AuditAction;
 import com.hrms.model.BloodGroup;
 import com.hrms.model.Doctor;
 import com.hrms.model.DoctorRegistration;
+import com.hrms.model.Page;
 import com.hrms.model.Patient;
 import com.hrms.model.PatientRegistration;
 import com.hrms.model.Role;
 import com.hrms.model.User;
 import com.hrms.util.PasswordHasher;
-import com.hrms.util.Tx;
+import com.hrms.util.TxRunner;
 import com.hrms.util.Validator;
 import java.util.Arrays;
-import java.util.List;
 
 /**
  * Administrator user management service (M2, FR-2.1 to FR-2.3, FR-3.3, BR-01, BR-02, BR-04, BR-14).
@@ -32,14 +31,16 @@ public class UserService {
     private final PatientDao patientDao;
     private final AuditService auditService;
     private final AccessPolicy accessPolicy;
+    private final TxRunner txRunner;
 
     public UserService(UserDao userDao, DoctorDao doctorDao, PatientDao patientDao,
-                       AuditService auditService, AccessPolicy accessPolicy) {
+                       AuditService auditService, AccessPolicy accessPolicy, TxRunner txRunner) {
         this.userDao = userDao;
         this.doctorDao = doctorDao;
         this.patientDao = patientDao;
         this.auditService = auditService;
         this.accessPolicy = accessPolicy;
+        this.txRunner = txRunner;
     }
 
     /**
@@ -56,20 +57,10 @@ public class UserService {
         String license = Validator.validateRequiredText(reg.getLicenseNumber(), "License number", 50);
         String phone = Validator.validatePhone(reg.getPhone(), false);
 
-        if (userDao.existsByUsername(username)) {
-            throw new DuplicateException("Username '" + username + "' is already taken.");
-        }
-        if (userDao.existsByEmail(email, null)) {
-            throw new DuplicateException("Email '" + email + "' is already registered.");
-        }
-        if (doctorDao.existsByLicense(license)) {
-            throw new DuplicateException("License number '" + license + "' is already registered.");
-        }
-
         String hash = PasswordHasher.hash(reg.getPassword());
         Arrays.fill(reg.getPassword(), '\0');
 
-        return Tx.run(conn -> {
+        return txRunner.run(conn -> {
             User user = new User();
             user.setUsername(username);
             user.setPasswordHash(hash);
@@ -113,17 +104,10 @@ public class UserService {
         String ecName = Validator.validateOptionalText(reg.getEmergencyContactName(), "Emergency contact name", 100);
         String ecPhone = Validator.validatePhone(reg.getEmergencyContactPhone(), false);
 
-        if (userDao.existsByUsername(username)) {
-            throw new DuplicateException("Username '" + username + "' is already taken.");
-        }
-        if (userDao.existsByEmail(email, null)) {
-            throw new DuplicateException("Email '" + email + "' is already registered.");
-        }
-
         String hash = PasswordHasher.hash(reg.getPassword());
         Arrays.fill(reg.getPassword(), '\0');
 
-        return Tx.run(conn -> {
+        return txRunner.run(conn -> {
             User user = new User();
             user.setUsername(username);
             user.setPasswordHash(hash);
@@ -160,30 +144,34 @@ public class UserService {
     /**
      * Searches users by username, role, or full name, 10 rows per page (FR-2.2).
      */
-    public List<User> search(User actingAdmin, String text, int page) {
+    public Page<User> search(User actingAdmin, String text, int page) {
         accessPolicy.requireRole(actingAdmin, Role.ADMIN);
         return userDao.search(text, Math.max(1, page), PAGE_SIZE);
     }
 
     /**
-     * Activates or deactivates a user account while protecting self and last active admin (FR-2.3, BR-04, BR-14).
+     * Atomically activates or deactivates a user account while locking active admins (FR-2.3, BR-04, BR-14).
      */
     public void setActive(User actingAdmin, int targetUserId, boolean active) {
         accessPolicy.requireRole(actingAdmin, Role.ADMIN);
 
-        User target = userDao.findById(targetUserId)
-                .orElseThrow(() -> new NotFoundException("User not found."));
+        txRunner.run(conn -> {
+            User target = userDao.findByIdForUpdate(conn, targetUserId)
+                    .orElseThrow(() -> new NotFoundException("User not found."));
 
-        if (!active && actingAdmin.getUserId() == targetUserId) {
-            throw new ValidationException("You cannot deactivate your own account.");
-        }
-        if (!active && target.getRole() == Role.ADMIN && target.isActive() && userDao.countActiveAdmins() <= 1) {
-            throw new ValidationException("Cannot deactivate the last active administrator.");
-        }
+            if (!active && actingAdmin.getUserId() == targetUserId) {
+                throw new ValidationException("You cannot deactivate your own account.");
+            }
+            if (!active && target.getRole() == Role.ADMIN && target.isActive()
+                    && userDao.countActiveAdminsForUpdate(conn) <= 1) {
+                throw new ValidationException("Cannot deactivate the last active administrator.");
+            }
 
-        userDao.updateActive(targetUserId, active);
-        AuditAction action = active ? AuditAction.USER_ACTIVATED : AuditAction.USER_DEACTIVATED;
-        auditService.record(actingAdmin.getUserId(), null, action, "user", targetUserId, null);
+            userDao.updateActive(conn, targetUserId, active);
+            AuditAction action = active ? AuditAction.USER_ACTIVATED : AuditAction.USER_DEACTIVATED;
+            auditService.recordInTx(conn, actingAdmin.getUserId(), null, action, "user", targetUserId, null);
+            return null;
+        });
     }
 
     /**

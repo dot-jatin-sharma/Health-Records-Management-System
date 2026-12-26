@@ -2,6 +2,8 @@ package com.hrms.dao.jdbc;
 
 import com.hrms.dao.UserDao;
 import com.hrms.exception.AppException;
+import com.hrms.exception.DuplicateException;
+import com.hrms.model.Page;
 import com.hrms.model.Role;
 import com.hrms.model.User;
 import com.hrms.util.Database;
@@ -14,6 +16,7 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -33,6 +36,20 @@ public class JdbcUserDao implements UserDao {
             }
         } catch (SQLException e) {
             LOG.log(Level.SEVERE, "Error finding user by id", e);
+            throw new AppException("Operation failed, please try again", e);
+        }
+    }
+
+    @Override
+    public Optional<User> findByIdForUpdate(Connection conn, int userId) {
+        String sql = "SELECT * FROM users WHERE user_id = ? FOR UPDATE";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            LOG.log(Level.SEVERE, "Error locking user by id", e);
             throw new AppException("Operation failed, please try again", e);
         }
     }
@@ -103,6 +120,9 @@ public class JdbcUserDao implements UserDao {
             user.setUserId(id);
             return id;
         } catch (SQLException e) {
+            if (JdbcUtil.isUniqueViolation(e)) {
+                throw mapDuplicate(e, user.getUsername(), user.getEmail());
+            }
             LOG.log(Level.SEVERE, "Error inserting user", e);
             throw new AppException("Operation failed, please try again", e);
         }
@@ -153,10 +173,9 @@ public class JdbcUserDao implements UserDao {
     }
 
     @Override
-    public void updateActive(int userId, boolean active) {
+    public void updateActive(Connection conn, int userId, boolean active) {
         String sql = "UPDATE users SET is_active = ? WHERE user_id = ?";
-        try (Connection conn = Database.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setBoolean(1, active);
             ps.setInt(2, userId);
             ps.executeUpdate();
@@ -174,26 +193,32 @@ public class JdbcUserDao implements UserDao {
             ps.setInt(2, userId);
             ps.executeUpdate();
         } catch (SQLException e) {
+            if (JdbcUtil.isUniqueViolation(e)) {
+                throw new DuplicateException("Email '" + email + "' is already registered.");
+            }
             LOG.log(Level.SEVERE, "Error updating email", e);
             throw new AppException("Operation failed, please try again", e);
         }
     }
 
     @Override
-    public int countActiveAdmins() {
-        String sql = "SELECT COUNT(*) FROM users WHERE role = 'ADMIN' AND is_active = TRUE";
-        try (Connection conn = Database.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
+    public int countActiveAdminsForUpdate(Connection conn) {
+        String sql = "SELECT user_id FROM users WHERE role = 'ADMIN' AND is_active = TRUE FOR UPDATE";
+        try (PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
-            return rs.next() ? rs.getInt(1) : 0;
+            int count = 0;
+            while (rs.next()) {
+                count++;
+            }
+            return count;
         } catch (SQLException e) {
-            LOG.log(Level.SEVERE, "Error counting active admins", e);
+            LOG.log(Level.SEVERE, "Error locking and counting active admins", e);
             throw new AppException("Operation failed, please try again", e);
         }
     }
 
     @Override
-    public List<User> search(String text, int page, int pageSize) {
+    public Page<User> search(String text, int page, int pageSize) {
         String pattern = "%" + (text == null ? "" : text.trim()) + "%";
         String sql = "SELECT DISTINCT u.* FROM users u "
                 + "LEFT JOIN doctors d ON d.user_id = u.user_id "
@@ -207,18 +232,31 @@ public class JdbcUserDao implements UserDao {
             ps.setString(2, pattern);
             ps.setString(3, pattern);
             ps.setString(4, pattern);
-            ps.setInt(5, pageSize);
+            ps.setInt(5, pageSize + 1);
             ps.setInt(6, Math.max(0, (page - 1) * pageSize));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     list.add(mapRow(rs));
                 }
             }
-            return list;
+            boolean hasNext = list.size() > pageSize;
+            List<User> pageItems = hasNext ? list.subList(0, pageSize) : list;
+            return new Page<>(pageItems, hasNext);
         } catch (SQLException e) {
             LOG.log(Level.SEVERE, "Error searching users", e);
             throw new AppException("Operation failed, please try again", e);
         }
+    }
+
+    private DuplicateException mapDuplicate(SQLException e, String username, String email) {
+        String msg = e.getMessage() == null ? "" : e.getMessage().toLowerCase(Locale.ROOT);
+        if (msg.contains("email")) {
+            return new DuplicateException("Email '" + email + "' is already registered.");
+        }
+        if (msg.contains("username")) {
+            return new DuplicateException("Username '" + username + "' is already taken.");
+        }
+        return new DuplicateException("Username or email is already registered.");
     }
 
     private User mapRow(ResultSet rs) throws SQLException {

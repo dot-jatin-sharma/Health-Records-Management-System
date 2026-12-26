@@ -4,13 +4,14 @@ import com.hrms.dao.AuditDao;
 import com.hrms.exception.AppException;
 import com.hrms.model.AuditCounts;
 import com.hrms.model.AuditEntry;
+import com.hrms.model.Page;
 import com.hrms.model.Role;
 import com.hrms.util.Database;
 import java.sql.Connection;
-import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -50,7 +51,7 @@ public class JdbcAuditDao implements AuditDao {
     }
 
     @Override
-    public List<AuditEntry> filter(Integer userId, String action, LocalDate from, LocalDate to,
+    public Page<AuditEntry> filter(Integer userId, String action, LocalDate from, LocalDate to,
                                    int page, int pageSize) {
         StringBuilder sql = new StringBuilder(
                 "SELECT a.*, u.username AS actor_name FROM audit_log a "
@@ -65,15 +66,15 @@ public class JdbcAuditDao implements AuditDao {
             params.add(action.trim());
         }
         if (from != null) {
-            sql.append("AND DATE(a.created_at) >= ? ");
-            params.add(Date.valueOf(from));
+            sql.append("AND a.created_at >= ? ");
+            params.add(Timestamp.valueOf(from.atStartOfDay()));
         }
         if (to != null) {
-            sql.append("AND DATE(a.created_at) <= ? ");
-            params.add(Date.valueOf(to));
+            sql.append("AND a.created_at < ? ");
+            params.add(Timestamp.valueOf(to.plusDays(1).atStartOfDay()));
         }
         sql.append("ORDER BY a.created_at DESC, a.log_id DESC LIMIT ? OFFSET ?");
-        params.add(pageSize);
+        params.add(pageSize + 1);
         params.add(Math.max(0, (page - 1) * pageSize));
 
         List<AuditEntry> list = new ArrayList<>();
@@ -87,7 +88,9 @@ public class JdbcAuditDao implements AuditDao {
                     list.add(mapRow(rs));
                 }
             }
-            return list;
+            boolean hasNext = list.size() > pageSize;
+            List<AuditEntry> pageItems = hasNext ? list.subList(0, pageSize) : list;
+            return new Page<>(pageItems, hasNext);
         } catch (SQLException e) {
             LOG.log(Level.SEVERE, "Error filtering audit log", e);
             throw new AppException("Operation failed, please try again", e);
@@ -95,7 +98,7 @@ public class JdbcAuditDao implements AuditDao {
     }
 
     @Override
-    public List<AuditEntry> accessLogForPatient(int patientId, int page, int pageSize) {
+    public Page<AuditEntry> accessLogForPatient(int patientId, int page, int pageSize) {
         // Q10: Who Accessed My Records (actions done by doctors on this patient)
         String sql = "SELECT a.*, d.full_name AS actor_name FROM audit_log a "
                 + "JOIN doctors d ON d.user_id = a.user_id "
@@ -105,14 +108,16 @@ public class JdbcAuditDao implements AuditDao {
         try (Connection conn = Database.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, patientId);
-            ps.setInt(2, pageSize);
+            ps.setInt(2, pageSize + 1);
             ps.setInt(3, Math.max(0, (page - 1) * pageSize));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     list.add(mapRow(rs));
                 }
             }
-            return list;
+            boolean hasNext = list.size() > pageSize;
+            List<AuditEntry> pageItems = hasNext ? list.subList(0, pageSize) : list;
+            return new Page<>(pageItems, hasNext);
         } catch (SQLException e) {
             LOG.log(Level.SEVERE, "Error fetching patient access log", e);
             throw new AppException("Operation failed, please try again", e);

@@ -1,6 +1,8 @@
 package com.hrms.ui;
 
+import com.hrms.model.Page;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 
 /**
@@ -11,11 +13,12 @@ public final class Pager {
     private Pager() {}
 
     public static <T> void browse(ConsoleIO io, String title, String[] headers,
-                                  IntFunction<List<T>> pageLoader,
-                                  java.util.function.Function<T, String[]> rowMapper) {
+                                  IntFunction<Page<T>> pageLoader,
+                                  Function<T, String[]> rowMapper) {
         int page = 1;
         while (true) {
-            List<T> items = pageLoader.apply(page);
+            Page<T> result = pageLoader.apply(page);
+            List<T> items = result.items();
             io.printHeader(title + " (Page " + page + ")");
             List<String[]> rows = items.stream().map(rowMapper).toList();
             TablePrinter.print(io, headers, rows);
@@ -24,7 +27,7 @@ public final class Pager {
             if ("0".equals(cmd)) {
                 return;
             } else if ("N".equals(cmd)) {
-                if (items.size() < 10) {
+                if (!result.hasNext()) {
                     io.println("Already on the last page.");
                 } else {
                     page++;

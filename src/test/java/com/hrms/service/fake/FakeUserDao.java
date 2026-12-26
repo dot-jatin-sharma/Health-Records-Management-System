@@ -1,6 +1,8 @@
 package com.hrms.service.fake;
 
 import com.hrms.dao.UserDao;
+import com.hrms.exception.DuplicateException;
+import com.hrms.model.Page;
 import com.hrms.model.Role;
 import com.hrms.model.User;
 import java.sql.Connection;
@@ -29,6 +31,11 @@ public class FakeUserDao implements UserDao {
     }
 
     @Override
+    public Optional<User> findByIdForUpdate(Connection conn, int userId) {
+        return findById(userId);
+    }
+
+    @Override
     public Optional<User> findByUsername(String username) {
         return users.stream().filter(u -> u.getUsername().equals(username)).findFirst();
     }
@@ -46,6 +53,12 @@ public class FakeUserDao implements UserDao {
 
     @Override
     public int insert(Connection conn, User user) {
+        if (existsByUsername(user.getUsername())) {
+            throw new DuplicateException("Username '" + user.getUsername() + "' is already taken.");
+        }
+        if (existsByEmail(user.getEmail(), null)) {
+            throw new DuplicateException("Email '" + user.getEmail() + "' is already registered.");
+        }
         user.setUserId(seq++);
         users.add(user);
         return user.getUserId();
@@ -77,22 +90,25 @@ public class FakeUserDao implements UserDao {
     }
 
     @Override
-    public void updateActive(int userId, boolean active) {
+    public void updateActive(Connection conn, int userId, boolean active) {
         findById(userId).ifPresent(u -> u.setActive(active));
     }
 
     @Override
     public void updateEmail(Connection conn, int userId, String email) {
+        if (existsByEmail(email, userId)) {
+            throw new DuplicateException("Email '" + email + "' is already registered.");
+        }
         findById(userId).ifPresent(u -> u.setEmail(email));
     }
 
     @Override
-    public int countActiveAdmins() {
+    public int countActiveAdminsForUpdate(Connection conn) {
         return (int) users.stream().filter(u -> u.getRole() == Role.ADMIN && u.isActive()).count();
     }
 
     @Override
-    public List<User> search(String text, int page, int pageSize) {
+    public Page<User> search(String text, int page, int pageSize) {
         String q = text == null ? "" : text.trim().toLowerCase();
         List<User> filtered = users.stream()
                 .filter(u -> u.getUsername().toLowerCase().contains(q)
@@ -100,8 +116,9 @@ public class FakeUserDao implements UserDao {
                 .toList();
         int from = Math.max(0, (page - 1) * pageSize);
         if (from >= filtered.size()) {
-            return List.of();
+            return new Page<>(List.of(), false);
         }
-        return filtered.subList(from, Math.min(filtered.size(), from + pageSize));
+        int to = Math.min(filtered.size(), from + pageSize);
+        return new Page<>(filtered.subList(from, to), filtered.size() > to);
     }
 }

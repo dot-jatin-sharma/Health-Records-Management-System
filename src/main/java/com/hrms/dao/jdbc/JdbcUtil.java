@@ -64,4 +64,8 @@ final class JdbcUtil {
         int val = rs.getInt(col);
         return rs.wasNull() ? null : val;
     }
+
+    static boolean isUniqueViolation(SQLException e) {
+        return e.getErrorCode() == 1062 || "23000".equals(e.getSQLState());
+    }
 }

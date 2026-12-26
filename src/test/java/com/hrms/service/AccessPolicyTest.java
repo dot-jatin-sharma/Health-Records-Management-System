@@ -9,6 +9,7 @@ import com.hrms.model.User;
 import com.hrms.service.fake.FakeAuditDao;
 import com.hrms.service.fake.FakeConsentDao;
 import com.hrms.service.fake.FakeDoctorDao;
+import com.hrms.service.fake.FakePatientDao;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,7 +30,7 @@ class AccessPolicyTest {
         consentDao = new FakeConsentDao();
         FakeDoctorDao doctorDao = new FakeDoctorDao();
         auditDao = new FakeAuditDao();
-        AuditService auditService = new AuditService(auditDao);
+        AuditService auditService = new AuditService(auditDao, new FakePatientDao());
         accessPolicy = new AccessPolicy(consentDao, doctorDao, auditService);
 
         doctor = new Doctor();

@@ -12,7 +12,6 @@ import java.util.logging.Logger;
 public final class Tx {
 
     private static final Logger LOG = Logger.getLogger(Tx.class.getName());
-    private static boolean directExecutionForTests = false;
 
     @FunctionalInterface
     public interface SqlWork<T> {
@@ -21,20 +20,7 @@ public final class Tx {
 
     private Tx() {}
 
-    public static void setDirectExecutionForTests(boolean enabled) {
-        directExecutionForTests = enabled;
-    }
-
     public static <T> T run(SqlWork<T> work) {
-        if (directExecutionForTests) {
-            try {
-                return work.execute(null);
-            } catch (AppException e) {
-                throw e;
-            } catch (Exception e) {
-                throw new AppException("Operation failed, please try again", e);
-            }
-        }
         try (Connection conn = Database.getConnection()) {
             conn.setAutoCommit(false);
             try {

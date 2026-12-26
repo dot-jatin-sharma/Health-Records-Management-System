@@ -16,6 +16,7 @@ import com.hrms.service.UserService;
 import com.hrms.util.DateUtil;
 import com.hrms.util.Session;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -102,9 +103,14 @@ public class AdminMenu {
         reg.setPhone(io.readString("Phone (optional)", false, 16));
         reg.setEmail(io.readString("Email", true, 100));
         reg.setUsername(io.readString("Username", true, 30));
-        reg.setPassword(io.readPassword("Temporary Password"));
-        Doctor doc = userService.createDoctor(Session.currentUser(), reg);
-        io.println("Doctor created. ID: " + doc.getDoctorId() + ", Name: " + doc.getFullName());
+        char[] password = io.readPassword("Temporary Password");
+        reg.setPassword(password);
+        try {
+            Doctor doc = userService.createDoctor(Session.currentUser(), reg);
+            io.println("Doctor created. ID: " + doc.getDoctorId() + ", Name: " + doc.getFullName());
+        } finally {
+            Arrays.fill(password, '\0');
+        }
     }
 
     private void createPatient() {
@@ -120,9 +126,14 @@ public class AdminMenu {
         reg.setEmergencyContactPhone(io.readString("Emergency Contact Phone (optional)", false, 16));
         reg.setEmail(io.readString("Email", true, 100));
         reg.setUsername(io.readString("Username", true, 30));
-        reg.setPassword(io.readPassword("Temporary Password"));
-        Patient pat = userService.createPatient(Session.currentUser(), reg);
-        io.println("Patient created. Patient ID: " + pat.getPatientCode());
+        char[] password = io.readPassword("Temporary Password");
+        reg.setPassword(password);
+        try {
+            Patient pat = userService.createPatient(Session.currentUser(), reg);
+            io.println("Patient created. Patient ID: " + pat.getPatientCode());
+        } finally {
+            Arrays.fill(password, '\0');
+        }
     }
 
     private void searchUsers() {
@@ -217,8 +228,14 @@ public class AdminMenu {
     private void changePassword() {
         char[] current = io.readPassword("Current Password");
         char[] next = io.readPassword("New Password");
-        authService.changePassword(Session.currentUser().getUserId(), current, next);
-        io.println("Password updated.");
+        try {
+            User currentUser = Session.currentUser();
+            authService.changePassword(currentUser, currentUser.getUserId(), current, next);
+            io.println("Password updated.");
+        } finally {
+            Arrays.fill(current, '\0');
+            Arrays.fill(next, '\0');
+        }
     }
 
     private Gender readGender() {
