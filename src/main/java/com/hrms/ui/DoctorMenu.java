@@ -2,14 +2,18 @@ package com.hrms.ui;
 
 import com.hrms.exception.AccessDeniedException;
 import com.hrms.exception.AppException;
+import com.hrms.exception.NotFoundException;
 import com.hrms.model.Patient;
+import com.hrms.model.User;
 import com.hrms.service.AccessPolicy;
 import com.hrms.service.AuthService;
 import com.hrms.service.ConsentService;
 import com.hrms.service.PatientService;
 import com.hrms.util.DateUtil;
 import com.hrms.util.Session;
+import com.hrms.util.Validator;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -104,8 +108,7 @@ public class DoctorMenu {
     }
 
     private void openPatientByCode() {
-        String code = io.readString("Patient ID (e.g. PAT-000001)", true, 15);
-        Patient patient = patientService.getByCode(code);
+        Patient patient = findPatientByExactCode();
         openWithAccessCheck(patient);
     }
 
@@ -126,8 +129,7 @@ public class DoctorMenu {
     }
 
     private void emergencyAccess() {
-        String code = io.readString("Patient ID (e.g. PAT-000001)", true, 15);
-        Patient patient = patientService.getByCode(code);
+        Patient patient = findPatientByExactCode();
         String reason = io.readString("Emergency Reason (min 10 chars)", true, 255);
         consentService.requestEmergency(
                 Session.currentUser(), Session.currentDoctorId(), patient.getPatientId(), reason);
@@ -135,10 +137,25 @@ public class DoctorMenu {
         workspaceMenu.open(patient);
     }
 
+    private Patient findPatientByExactCode() {
+        String code = Validator.validateRequiredText(
+                io.readString("Patient ID (e.g. PAT-000001)", true, 15), "Patient ID", 15);
+        return patientService.search(Session.currentUser(), Session.currentDoctorId(), code).stream()
+                .filter(p -> code.equalsIgnoreCase(p.getPatientCode()))
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("No matching record found."));
+    }
+
     private void changePassword() {
         char[] current = io.readPassword("Current Password");
         char[] next = io.readPassword("New Password");
-        authService.changePassword(Session.currentUser().getUserId(), current, next);
-        io.println("Password updated.");
+        try {
+            User currentUser = Session.currentUser();
+            authService.changePassword(currentUser, currentUser.getUserId(), current, next);
+            io.println("Password updated.");
+        } finally {
+            Arrays.fill(current, '\0');
+            Arrays.fill(next, '\0');
+        }
     }
 }

@@ -2,6 +2,7 @@ package com.hrms.service;
 
 import com.hrms.dao.SummaryDao;
 import com.hrms.exception.AccessDeniedException;
+import com.hrms.exception.ValidationException;
 import com.hrms.model.AccessGrant;
 import com.hrms.model.Allergy;
 import com.hrms.model.ChronicCondition;
@@ -12,6 +13,7 @@ import com.hrms.model.Gender;
 import com.hrms.model.GrantType;
 import com.hrms.model.HistoryRow;
 import com.hrms.model.LabResult;
+import com.hrms.model.Page;
 import com.hrms.model.Patient;
 import com.hrms.model.PatientSummary;
 import com.hrms.model.Prescription;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SummaryServiceTest {
 
@@ -50,7 +53,7 @@ class SummaryServiceTest {
         FakeDoctorDao doctorDao = new FakeDoctorDao();
         consentDao = new FakeConsentDao();
         auditDao = new FakeAuditDao();
-        AuditService auditService = new AuditService(auditDao);
+        AuditService auditService = new AuditService(auditDao, patientDao);
         AccessPolicy policy = new AccessPolicy(consentDao, doctorDao, auditService);
         summaryService = new SummaryService(summaryDao, patientDao, doctorDao, auditService, policy);
 
@@ -88,6 +91,12 @@ class SummaryServiceTest {
     }
 
     @Test
+    void mismatchedDoctorIdRejected() {
+        assertThrows(AccessDeniedException.class,
+                () -> summaryService.listTreatingDoctors(drRaoUser, 2, patient.getPatientId()));
+    }
+
+    @Test
     void fullSummaryRequestsDataOnlyForSelectedTreatingDoctor_T4() {
         AccessGrant g = new AccessGrant();
         g.setPatientId(patient.getPatientId());
@@ -103,6 +112,26 @@ class SummaryServiceTest {
     }
 
     @Test
+    void historyValidatesDateRangeAndUsesPagination() {
+        AccessGrant g = new AccessGrant();
+        g.setPatientId(patient.getPatientId());
+        g.setDoctorId(1);
+        g.setGrantType(GrantType.STANDARD);
+        consentDao.insert(g);
+
+        assertThrows(ValidationException.class, () -> summaryService.history(
+                drRaoUser, 1, patient.getPatientId(), 1, RecordType.ALL,
+                LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 1), 1));
+
+        Page<HistoryRow> page = summaryService.history(
+                drRaoUser, 1, patient.getPatientId(), 1, RecordType.VISIT, null, null, 2);
+        assertTrue(page.hasNext());
+        assertEquals(2, summaryDao.lastPage);
+        assertEquals(10, summaryDao.lastPageSize);
+        assertEquals("VIEW_HISTORY", auditDao.entries.get(0).getAction());
+    }
+
+    @Test
     void patientOwnSummaryCombinesAllDoctorsAndSharedNotesOnly() {
         PatientSummary summary = summaryService.patientOwnSummary(patientUser, patient.getPatientId());
         assertNull(summaryDao.lastRequestedDoctorId);
@@ -111,6 +140,8 @@ class SummaryServiceTest {
 
     private static class RecordingSummaryDao implements SummaryDao {
         Integer lastRequestedDoctorId;
+        int lastPage;
+        int lastPageSize;
 
         @Override public List<DoctorSummary> findTreatingDoctors(int patientId) { return List.of(); }
         @Override public List<Allergy> findActiveAllergies(int patientId, Integer doctorId) {
@@ -143,10 +174,12 @@ class SummaryServiceTest {
             n.setSharedWithPatient(true);
             return List.of(n);
         }
-        @Override public List<HistoryRow> findHistory(int patientId, Integer doctorId, RecordType type,
-                                                       LocalDate from, LocalDate to) {
+        @Override public Page<HistoryRow> findHistory(int patientId, Integer doctorId, RecordType type,
+                                                      LocalDate from, LocalDate to, int page, int pageSize) {
             lastRequestedDoctorId = doctorId;
-            return List.of();
+            lastPage = page;
+            lastPageSize = pageSize;
+            return new Page<>(List.of(), true);
         }
     }
 }

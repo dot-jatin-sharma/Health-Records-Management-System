@@ -44,17 +44,16 @@ import com.hrms.ui.AdminMenu;
 import com.hrms.ui.AuthMenu;
 import com.hrms.ui.ConsoleIO;
 import com.hrms.ui.DoctorMenu;
+import com.hrms.ui.Pager;
 import com.hrms.ui.PatientMenu;
 import com.hrms.ui.PatientWorkspaceMenu;
 import com.hrms.ui.SummaryPrinter;
-import com.hrms.ui.TablePrinter;
 import com.hrms.util.AppLogger;
 import com.hrms.util.Database;
 import com.hrms.util.DateUtil;
 import com.hrms.util.Session;
 import com.hrms.util.Tx;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Logger;
 
@@ -109,7 +108,7 @@ public class Main {
                 consentDao, doctorDao, patientDao, userDao, auditService, accessPolicy, Tx::run);
         ClinicalService clinicalService = new ClinicalService(
                 visitDao, diagnosisDao, prescriptionDao, allergyDao, conditionDao,
-                labDao, vaccinationDao, noteDao, auditService, accessPolicy);
+                labDao, vaccinationDao, noteDao, doctorDao, auditService, accessPolicy, Tx::run);
         SummaryService summaryService = new SummaryService(
                 summaryDao, patientDao, doctorDao, auditService, accessPolicy);
 
@@ -178,20 +177,18 @@ public class Main {
                     RecordType type = RecordType.values()[t - 1];
                     LocalDate from = io.readDate("From Date", false, true);
                     LocalDate to = io.readDate("To Date", false, true);
-                    List<HistoryRow> rows = summaryService.history(
-                            Session.currentUser(), Session.currentDoctorId(),
-                            patient.getPatientId(), treatingDoctorId, type, from, to);
-                    List<String[]> table = new ArrayList<>();
-                    for (HistoryRow r : rows) {
-                        table.add(new String[]{
-                                r.getRecordType().name(),
-                                String.valueOf(r.getEntityId()),
-                                r.getRecordDate() != null ? DateUtil.formatDate(r.getRecordDate()) : "-",
-                                r.getSummary()
-                        });
-                    }
-                    TablePrinter.print(io, new String[]{"Type", "ID", "Date", "Summary"}, table);
-                    if (!rows.isEmpty() && io.confirm("Edit one of your own entries?")) {
+                    String[] headers = {"Type", "ID", "Date", "Summary"};
+                    Pager.browse(io, "FULL HISTORY", headers,
+                            page -> summaryService.history(
+                                    Session.currentUser(), Session.currentDoctorId(),
+                                    patient.getPatientId(), treatingDoctorId, type, from, to, page),
+                            r -> new String[]{
+                                    r.getRecordType().name(),
+                                    String.valueOf(r.getEntityId()),
+                                    r.getRecordDate() != null ? DateUtil.formatDate(r.getRecordDate()) : "-",
+                                    r.getSummary()
+                            });
+                    if (io.confirm("Edit one of your own entries?")) {
                         menu.editOwnEntry(Session.currentDoctorId());
                     }
                 },

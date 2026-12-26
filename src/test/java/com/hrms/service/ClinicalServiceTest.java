@@ -1,15 +1,18 @@
 package com.hrms.service;
 
 import com.hrms.exception.AccessDeniedException;
+import com.hrms.exception.AppException;
 import com.hrms.exception.ValidationException;
 import com.hrms.model.AccessGrant;
 import com.hrms.model.Diagnosis;
 import com.hrms.model.DiagnosisStatus;
 import com.hrms.model.Doctor;
 import com.hrms.model.GrantType;
+import com.hrms.model.LabResult;
 import com.hrms.model.Prescription;
 import com.hrms.model.Role;
 import com.hrms.model.User;
+import com.hrms.model.Vaccination;
 import com.hrms.model.Visit;
 import com.hrms.service.fake.FakeAuditDao;
 import com.hrms.service.fake.FakeClinicalDaos.FakeAllergyDao;
@@ -22,9 +25,11 @@ import com.hrms.service.fake.FakeClinicalDaos.FakeVaccinationDao;
 import com.hrms.service.fake.FakeClinicalDaos.FakeVisitDao;
 import com.hrms.service.fake.FakeConsentDao;
 import com.hrms.service.fake.FakeDoctorDao;
-import com.hrms.util.Tx;
+import com.hrms.service.fake.FakePatientDao;
+import com.hrms.util.TxRunner;
+import java.math.BigDecimal;
 import java.time.LocalDate;
-import org.junit.jupiter.api.AfterEach;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -35,24 +40,40 @@ class ClinicalServiceTest {
 
     private ClinicalService clinicalService;
     private FakeDiagnosisDao diagnosisDao;
+    private AtomicInteger txCount;
     private User drRaoUser;
     private User drMehtaUser;
 
     @BeforeEach
     void setUp() {
-        Tx.setDirectExecutionForTests(true);
+        txCount = new AtomicInteger(0);
+        TxRunner countingTx = new TxRunner() {
+            @Override
+            public <T> T run(com.hrms.util.Tx.SqlWork<T> work) {
+                txCount.incrementAndGet();
+                try {
+                    return work.execute(null);
+                } catch (AppException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new AppException("Test tx failed", e);
+                }
+            }
+        };
+
         FakeVisitDao visitDao = new FakeVisitDao();
         diagnosisDao = new FakeDiagnosisDao(visitDao);
         FakePrescriptionDao rxDao = new FakePrescriptionDao(visitDao);
         FakeConsentDao consentDao = new FakeConsentDao();
         FakeDoctorDao doctorDao = new FakeDoctorDao();
         FakeAuditDao auditDao = new FakeAuditDao();
-        AuditService auditService = new AuditService(auditDao);
+        AuditService auditService = new AuditService(auditDao, new FakePatientDao());
         AccessPolicy policy = new AccessPolicy(consentDao, doctorDao, auditService);
 
         clinicalService = new ClinicalService(
                 visitDao, diagnosisDao, rxDao, new FakeAllergyDao(), new FakeConditionDao(),
-                new FakeLabDao(), new FakeVaccinationDao(), new FakeNoteDao(), auditService, policy);
+                new FakeLabDao(), new FakeVaccinationDao(), new FakeNoteDao(),
+                doctorDao, auditService, policy, countingTx);
 
         drRaoUser = new User();
         drRaoUser.setUserId(2);
@@ -81,9 +102,13 @@ class ClinicalServiceTest {
         consentDao.insert(g2);
     }
 
-    @AfterEach
-    void tearDown() {
-        Tx.setDirectExecutionForTests(false);
+    @Test
+    void mismatchedDoctorIdRejected() {
+        Visit v = new Visit();
+        v.setPatientId(1);
+        v.setVisitDate(LocalDate.now());
+        v.setChiefComplaint("Fever");
+        assertThrows(AccessDeniedException.class, () -> clinicalService.addVisit(drRaoUser, 2, v));
     }
 
     @Test
@@ -145,5 +170,31 @@ class ClinicalServiceTest {
         assertThrows(AccessDeniedException.class,
                 () -> clinicalService.editDiagnosis(drMehtaUser, 2, dxId, "Altered", DiagnosisStatus.RESOLVED));
         assertEquals("Gastritis", diagnosisDao.findById(dxId).orElseThrow().getDescription());
+        assertEquals(2, txCount.get());
+    }
+
+    @Test
+    void labWithRefLowGreaterThanRefHighRejected() {
+        LabResult lab = new LabResult();
+        lab.setPatientId(1);
+        lab.setTestName("HbA1c");
+        lab.setResultValue("6.0");
+        lab.setRefLow(new BigDecimal("6.5"));
+        lab.setRefHigh(new BigDecimal("4.0"));
+        lab.setTestDate(LocalDate.now());
+
+        assertThrows(ValidationException.class, () -> clinicalService.addLab(drRaoUser, 1, lab));
+    }
+
+    @Test
+    void vaccinationWithNextDueBeforeDateGivenRejected() {
+        Vaccination vacc = new Vaccination();
+        vacc.setPatientId(1);
+        vacc.setVaccineName("Tetanus");
+        vacc.setDoseNumber(1);
+        vacc.setDateGiven(LocalDate.now());
+        vacc.setNextDueDate(LocalDate.now().minusDays(1));
+
+        assertThrows(ValidationException.class, () -> clinicalService.addVaccination(drRaoUser, 1, vacc));
     }
 }
