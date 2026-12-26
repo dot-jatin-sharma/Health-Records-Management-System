@@ -1,5 +1,7 @@
 package com.hrms.service;
 
+import com.hrms.exception.AccessDeniedException;
+import com.hrms.exception.AppException;
 import com.hrms.exception.DuplicateException;
 import com.hrms.exception.ValidationException;
 import com.hrms.model.AccessGrant;
@@ -14,8 +16,10 @@ import com.hrms.service.fake.FakeConsentDao;
 import com.hrms.service.fake.FakeDoctorDao;
 import com.hrms.service.fake.FakePatientDao;
 import com.hrms.service.fake.FakeUserDao;
+import com.hrms.util.TxRunner;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -27,22 +31,41 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ConsentServiceTest {
 
     private FakeConsentDao consentDao;
+    private FakeAuditDao auditDao;
     private ConsentService consentService;
+    private AtomicInteger txCount;
     private User patientUser;
+    private User otherPatientUser;
     private User doctorUser;
     private Patient patient;
     private Doctor doctor;
 
     @BeforeEach
     void setUp() {
+        txCount = new AtomicInteger(0);
+        TxRunner countingTx = new TxRunner() {
+            @Override
+            public <T> T run(com.hrms.util.Tx.SqlWork<T> work) {
+                txCount.incrementAndGet();
+                try {
+                    return work.execute(null);
+                } catch (AppException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new AppException("Test tx failed", e);
+                }
+            }
+        };
+
         FakeUserDao userDao = new FakeUserDao();
         FakeDoctorDao doctorDao = new FakeDoctorDao();
         FakePatientDao patientDao = new FakePatientDao();
         consentDao = new FakeConsentDao();
-        FakeAuditDao auditDao = new FakeAuditDao();
-        AuditService auditService = new AuditService(auditDao);
+        auditDao = new FakeAuditDao();
+        AuditService auditService = new AuditService(auditDao, patientDao);
         AccessPolicy policy = new AccessPolicy(consentDao, doctorDao, auditService);
-        consentService = new ConsentService(consentDao, doctorDao, patientDao, userDao, auditService, policy);
+        consentService = new ConsentService(
+                consentDao, doctorDao, patientDao, userDao, auditService, policy, countingTx);
 
         patientUser = new User();
         patientUser.setUsername("asha_k");
@@ -50,6 +73,13 @@ class ConsentServiceTest {
         patientUser.setRole(Role.PATIENT);
         patientUser.setActive(true);
         userDao.add(patientUser);
+
+        otherPatientUser = new User();
+        otherPatientUser.setUsername("ravi_s");
+        otherPatientUser.setEmail("ravi@example.com");
+        otherPatientUser.setRole(Role.PATIENT);
+        otherPatientUser.setActive(true);
+        userDao.add(otherPatientUser);
 
         patient = new Patient();
         patient.setUserId(patientUser.getUserId());
@@ -59,6 +89,15 @@ class ConsentServiceTest {
         patient.setGender(Gender.FEMALE);
         patient.setPhone("+919800000001");
         patientDao.add(patient);
+
+        Patient otherPatient = new Patient();
+        otherPatient.setUserId(otherPatientUser.getUserId());
+        otherPatient.setPatientCode("PAT-000002");
+        otherPatient.setFullName("Ravi Shah");
+        otherPatient.setDateOfBirth(LocalDate.of(1975, 9, 3));
+        otherPatient.setGender(Gender.MALE);
+        otherPatient.setPhone("+919800000002");
+        patientDao.add(otherPatient);
 
         doctorUser = new User();
         doctorUser.setUsername("dr_rao");
@@ -110,5 +149,43 @@ class ConsentServiceTest {
         assertNotNull(g.getExpiresAt());
         assertTrue(g.getExpiresAt().isAfter(LocalDateTime.now().plusHours(23)));
         assertTrue(g.getExpiresAt().isBefore(LocalDateTime.now().plusHours(25)));
+    }
+
+    @Test
+    void crossPatientGrantRevokeAndListRejected() {
+        AccessGrant g = consentService.grant(patientUser, patient.getPatientId(), doctor.getDoctorId(), null);
+
+        assertThrows(AccessDeniedException.class,
+                () -> consentService.grant(otherPatientUser, patient.getPatientId(), doctor.getDoctorId(), null));
+        assertThrows(AccessDeniedException.class,
+                () -> consentService.revoke(otherPatientUser, patient.getPatientId(), g.getGrantId()));
+        assertThrows(AccessDeniedException.class,
+                () -> consentService.listGrants(otherPatientUser, patient.getPatientId()));
+    }
+
+    @Test
+    void mismatchedDoctorIdRejectedOnMyPatientsAndEmergency() {
+        int wrongDoctorId = doctor.getDoctorId() + 1;
+        assertThrows(AccessDeniedException.class,
+                () -> consentService.myPatients(doctorUser, wrongDoctorId));
+        assertThrows(AccessDeniedException.class,
+                () -> consentService.requestEmergency(
+                        doctorUser, wrongDoctorId, patient.getPatientId(), "Patient unconscious in ER"));
+    }
+
+    @Test
+    void grantRevokeAndEmergencyExecuteInsideTxRunnerWithAudit() {
+        AccessGrant g = consentService.grant(patientUser, patient.getPatientId(), doctor.getDoctorId(), null);
+        assertEquals(1, txCount.get());
+        assertEquals("GRANT_ACCESS", auditDao.entries.get(0).getAction());
+
+        consentService.revoke(patientUser, patient.getPatientId(), g.getGrantId());
+        assertEquals(2, txCount.get());
+        assertEquals("REVOKE_ACCESS", auditDao.entries.get(1).getAction());
+
+        consentService.requestEmergency(
+                doctorUser, doctor.getDoctorId(), patient.getPatientId(), "Emergency trauma response");
+        assertEquals(3, txCount.get());
+        assertEquals("EMERGENCY_ACCESS", auditDao.entries.get(2).getAction());
     }
 }

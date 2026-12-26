@@ -3,6 +3,7 @@ package com.hrms.service.fake;
 import com.hrms.dao.ConsentDao;
 import com.hrms.model.AccessGrant;
 import com.hrms.model.Patient;
+import java.sql.Connection;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,8 +37,18 @@ public class FakeConsentDao implements ConsentDao {
     }
 
     @Override
+    public int insert(Connection conn, AccessGrant grant) {
+        return insert(grant);
+    }
+
+    @Override
     public void revoke(int grantId, LocalDateTime revokedAt) {
         findById(grantId).ifPresent(g -> g.setRevokedAt(revokedAt));
+    }
+
+    @Override
+    public void revoke(Connection conn, int grantId, LocalDateTime revokedAt) {
+        revoke(grantId, revokedAt);
     }
 
     @Override

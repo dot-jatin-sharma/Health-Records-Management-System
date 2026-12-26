@@ -63,10 +63,19 @@ public class JdbcConsentDao implements ConsentDao {
 
     @Override
     public int insert(AccessGrant grant) {
+        try (Connection conn = Database.getConnection()) {
+            return insert(conn, grant);
+        } catch (SQLException e) {
+            LOG.log(Level.SEVERE, "Error inserting access grant", e);
+            throw new AppException("Operation failed, please try again", e);
+        }
+    }
+
+    @Override
+    public int insert(Connection conn, AccessGrant grant) {
         String sql = "INSERT INTO access_grants (patient_id, doctor_id, grant_type, reason, expires_at) "
                 + "VALUES (?, ?, ?, ?, ?)";
-        try (Connection conn = Database.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+        try (PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             ps.setInt(1, grant.getPatientId());
             ps.setInt(2, grant.getDoctorId());
             ps.setString(3, grant.getGrantType().name());
@@ -84,9 +93,18 @@ public class JdbcConsentDao implements ConsentDao {
 
     @Override
     public void revoke(int grantId, LocalDateTime revokedAt) {
+        try (Connection conn = Database.getConnection()) {
+            revoke(conn, grantId, revokedAt);
+        } catch (SQLException e) {
+            LOG.log(Level.SEVERE, "Error revoking grant", e);
+            throw new AppException("Operation failed, please try again", e);
+        }
+    }
+
+    @Override
+    public void revoke(Connection conn, int grantId, LocalDateTime revokedAt) {
         String sql = "UPDATE access_grants SET revoked_at = ? WHERE grant_id = ?";
-        try (Connection conn = Database.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setTimestamp(1, Timestamp.valueOf(revokedAt));
             ps.setInt(2, grantId);
             ps.executeUpdate();

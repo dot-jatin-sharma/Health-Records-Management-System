@@ -5,6 +5,7 @@ import com.hrms.model.AccessGrant;
 import com.hrms.model.ContactUpdate;
 import com.hrms.model.Doctor;
 import com.hrms.model.Patient;
+import com.hrms.model.User;
 import com.hrms.service.AuditService;
 import com.hrms.service.AuthService;
 import com.hrms.service.ConsentService;
@@ -14,6 +15,7 @@ import com.hrms.util.Session;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -97,7 +99,7 @@ public class PatientMenu {
     }
 
     private void myProfile() {
-        Patient p = patientService.getById(Session.currentPatientId());
+        Patient p = patientService.getById(Session.currentUser(), Session.currentPatientId());
         io.printHeader("MY PROFILE");
         io.println("Patient ID  : " + p.getPatientCode());
         io.println("Name        : " + p.getFullName());
@@ -119,6 +121,7 @@ public class PatientMenu {
             upd.setEmergencyContactName(io.readString("Emergency Contact Name (optional)", false, 100));
             upd.setEmergencyContactPhone(io.readString("Emergency Contact Phone (optional)", false, 16));
             patientService.updateContact(Session.currentUser(), p.getPatientId(), upd);
+            Session.currentUser().setEmail(upd.getEmail().trim());
             io.println("Contact details updated.");
         }
     }
@@ -165,7 +168,7 @@ public class PatientMenu {
             return;
         }
         Doctor selected = doctors.get(idx - 1);
-        LocalDate expiryDate = io.readDate("Expiry Date", false, true);
+        LocalDate expiryDate = io.readDate("Expiry Date (leave blank for no expiry / Never)", false, true);
         LocalDateTime expiresAt = expiryDate != null ? expiryDate.atTime(23, 59, 59) : null;
         consentService.grant(Session.currentUser(), Session.currentPatientId(), selected.getDoctorId(), expiresAt);
         io.println("Access granted to " + selected.getFullName() + ".");
@@ -232,7 +235,13 @@ public class PatientMenu {
     private void changePassword() {
         char[] current = io.readPassword("Current Password");
         char[] next = io.readPassword("New Password");
-        authService.changePassword(Session.currentUser().getUserId(), current, next);
-        io.println("Password updated.");
+        try {
+            User currentUser = Session.currentUser();
+            authService.changePassword(currentUser, currentUser.getUserId(), current, next);
+            io.println("Password updated.");
+        } finally {
+            Arrays.fill(current, '\0');
+            Arrays.fill(next, '\0');
+        }
     }
 }

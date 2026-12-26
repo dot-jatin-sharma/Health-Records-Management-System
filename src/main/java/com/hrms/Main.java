@@ -61,9 +61,10 @@ public class Main {
         AuthService authService = new AuthService(userDao, patientDao, doctorDao, auditService, Tx::run);
         UserService userService = new UserService(
                 userDao, doctorDao, patientDao, auditService, accessPolicy, Tx::run);
-        PatientService patientService = new PatientService(patientDao, userDao, auditService, accessPolicy);
+        PatientService patientService = new PatientService(
+                patientDao, doctorDao, userDao, auditService, accessPolicy, Tx::run);
         ConsentService consentService = new ConsentService(
-                consentDao, doctorDao, patientDao, userDao, auditService, accessPolicy);
+                consentDao, doctorDao, patientDao, userDao, auditService, accessPolicy, Tx::run);
 
         ConsoleIO io = new ConsoleIO();
         AdminMenu adminMenu = new AdminMenu(io, userService, auditService, authService);
