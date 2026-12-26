@@ -1,7 +1,9 @@
+-- HRMS MySQL 8 Schema
+-- Safe to re-run: uses IF NOT EXISTS for the database and all 13 tables.
 CREATE DATABASE IF NOT EXISTS hrms CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE hrms;
 
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
   user_id INT AUTO_INCREMENT PRIMARY KEY,
   username VARCHAR(30) NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL,
@@ -12,10 +14,12 @@ CREATE TABLE users (
   failed_attempts INT NOT NULL DEFAULT 0,
   locked_until DATETIME NULL,
   last_login DATETIME NULL,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT chk_users_failed_attempts CHECK (failed_attempts >= 0)
 ) ENGINE=InnoDB;
 
-CREATE TABLE patients (
+-- Matching users.role = 'PATIENT' is enforced by the Java service layer before insert.
+CREATE TABLE IF NOT EXISTS patients (
   patient_id INT AUTO_INCREMENT PRIMARY KEY,
   patient_code VARCHAR(15) NOT NULL UNIQUE,
   user_id INT NOT NULL UNIQUE,
@@ -32,7 +36,8 @@ CREATE TABLE patients (
   INDEX idx_patient_phone (phone)
 ) ENGINE=InnoDB;
 
-CREATE TABLE doctors (
+-- Matching users.role = 'DOCTOR' is enforced by the Java service layer before insert.
+CREATE TABLE IF NOT EXISTS doctors (
   doctor_id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL UNIQUE,
   full_name VARCHAR(100) NOT NULL,
@@ -42,21 +47,25 @@ CREATE TABLE doctors (
   FOREIGN KEY (user_id) REFERENCES users(user_id)
 ) ENGINE=InnoDB;
 
-CREATE TABLE access_grants (
+CREATE TABLE IF NOT EXISTS access_grants (
   grant_id INT AUTO_INCREMENT PRIMARY KEY,
   patient_id INT NOT NULL,
   doctor_id INT NOT NULL,
   grant_type ENUM('STANDARD','EMERGENCY') NOT NULL DEFAULT 'STANDARD',
   reason VARCHAR(255) NULL,
   granted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  expires_at DATETIME NULL,
+  expires_at DATETIME NULL, -- NULL means the grant never expires (active until revoked)
   revoked_at DATETIME NULL,
   FOREIGN KEY (patient_id) REFERENCES patients(patient_id),
   FOREIGN KEY (doctor_id) REFERENCES doctors(doctor_id),
-  INDEX idx_grant_pair (patient_id, doctor_id)
+  INDEX idx_grant_pair (patient_id, doctor_id),
+  CONSTRAINT chk_emergency_reason CHECK (
+    grant_type <> 'EMERGENCY' OR (reason IS NOT NULL AND CHAR_LENGTH(TRIM(reason)) >= 10)
+  )
 ) ENGINE=InnoDB;
 
-CREATE TABLE visits (
+-- Physiological vitals ranges (temperature, BP, pulse, weight, height) are enforced by Validator.validateVitals in Java.
+CREATE TABLE IF NOT EXISTS visits (
   visit_id INT AUTO_INCREMENT PRIMARY KEY,
   patient_id INT NOT NULL,
   doctor_id INT NOT NULL,
@@ -73,10 +82,11 @@ CREATE TABLE visits (
   FOREIGN KEY (patient_id) REFERENCES patients(patient_id),
   FOREIGN KEY (doctor_id) REFERENCES doctors(doctor_id),
   INDEX idx_visit_patient_date (patient_id, visit_date),
-  INDEX idx_visit_doctor (doctor_id)
+  INDEX idx_visit_doctor (doctor_id),
+  UNIQUE INDEX idx_visit_id_patient (visit_id, patient_id)
 ) ENGINE=InnoDB;
 
-CREATE TABLE diagnoses (
+CREATE TABLE IF NOT EXISTS diagnoses (
   diagnosis_id INT AUTO_INCREMENT PRIMARY KEY,
   visit_id INT NOT NULL,
   description VARCHAR(255) NOT NULL,
@@ -85,7 +95,7 @@ CREATE TABLE diagnoses (
   FOREIGN KEY (visit_id) REFERENCES visits(visit_id)
 ) ENGINE=InnoDB;
 
-CREATE TABLE prescriptions (
+CREATE TABLE IF NOT EXISTS prescriptions (
   prescription_id INT AUTO_INCREMENT PRIMARY KEY,
   visit_id INT NOT NULL,
   drug_name VARCHAR(100) NOT NULL,
@@ -94,10 +104,11 @@ CREATE TABLE prescriptions (
   start_date DATE NOT NULL,
   end_date DATE NULL,
   instructions VARCHAR(255) NULL,
-  FOREIGN KEY (visit_id) REFERENCES visits(visit_id)
+  FOREIGN KEY (visit_id) REFERENCES visits(visit_id),
+  CONSTRAINT chk_rx_dates CHECK (end_date IS NULL OR end_date >= start_date)
 ) ENGINE=InnoDB;
 
-CREATE TABLE allergies (
+CREATE TABLE IF NOT EXISTS allergies (
   allergy_id INT AUTO_INCREMENT PRIMARY KEY,
   patient_id INT NOT NULL,
   substance VARCHAR(100) NOT NULL,
@@ -110,7 +121,7 @@ CREATE TABLE allergies (
   INDEX idx_allergy_patient (patient_id, recorded_by)
 ) ENGINE=InnoDB;
 
-CREATE TABLE chronic_conditions (
+CREATE TABLE IF NOT EXISTS chronic_conditions (
   condition_id INT AUTO_INCREMENT PRIMARY KEY,
   patient_id INT NOT NULL,
   condition_name VARCHAR(100) NOT NULL,
@@ -123,7 +134,7 @@ CREATE TABLE chronic_conditions (
   INDEX idx_condition_patient (patient_id, recorded_by)
 ) ENGINE=InnoDB;
 
-CREATE TABLE lab_results (
+CREATE TABLE IF NOT EXISTS lab_results (
   lab_id INT AUTO_INCREMENT PRIMARY KEY,
   patient_id INT NOT NULL,
   ordered_by INT NOT NULL,
@@ -135,10 +146,11 @@ CREATE TABLE lab_results (
   test_date DATE NOT NULL,
   FOREIGN KEY (patient_id) REFERENCES patients(patient_id),
   FOREIGN KEY (ordered_by) REFERENCES doctors(doctor_id),
-  INDEX idx_lab_patient (patient_id, ordered_by, test_date)
+  INDEX idx_lab_patient (patient_id, ordered_by, test_date),
+  CONSTRAINT chk_lab_ref_range CHECK (ref_low IS NULL OR ref_high IS NULL OR ref_low <= ref_high)
 ) ENGINE=InnoDB;
 
-CREATE TABLE vaccinations (
+CREATE TABLE IF NOT EXISTS vaccinations (
   vaccination_id INT AUTO_INCREMENT PRIMARY KEY,
   patient_id INT NOT NULL,
   vaccine_name VARCHAR(100) NOT NULL,
@@ -148,10 +160,11 @@ CREATE TABLE vaccinations (
   administered_by INT NOT NULL,
   FOREIGN KEY (patient_id) REFERENCES patients(patient_id),
   FOREIGN KEY (administered_by) REFERENCES doctors(doctor_id),
-  INDEX idx_vacc_patient (patient_id, administered_by)
+  INDEX idx_vacc_patient (patient_id, administered_by),
+  CONSTRAINT chk_vacc_dose CHECK (dose_number >= 1)
 ) ENGINE=InnoDB;
 
-CREATE TABLE doctor_notes (
+CREATE TABLE IF NOT EXISTS doctor_notes (
   note_id INT AUTO_INCREMENT PRIMARY KEY,
   patient_id INT NOT NULL,
   doctor_id INT NOT NULL,
@@ -161,11 +174,11 @@ CREATE TABLE doctor_notes (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (patient_id) REFERENCES patients(patient_id),
   FOREIGN KEY (doctor_id) REFERENCES doctors(doctor_id),
-  FOREIGN KEY (visit_id) REFERENCES visits(visit_id),
+  FOREIGN KEY (visit_id, patient_id) REFERENCES visits(visit_id, patient_id),
   INDEX idx_note_patient (patient_id, doctor_id)
 ) ENGINE=InnoDB;
 
-CREATE TABLE audit_log (
+CREATE TABLE IF NOT EXISTS audit_log (
   log_id BIGINT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NULL,
   patient_id INT NULL,

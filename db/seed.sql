@@ -1,18 +1,17 @@
 -- HRMS Seed Data (Design Document Section 14.1)
--- Password hashes are PBKDF2WithHmacSHA256 (210,000 iterations) generated in Phase 2.
--- Default admin: admin / Admin@1234 (must_change_password = TRUE)
--- Demo accounts: dr_rao, dr_mehta, asha_k, ravi_s, meera_p / Demo@1234
+-- Password hashes use PBKDF2WithHmacSHA256 (210,000 iterations) with a unique salt per user.
+-- Demo login credentials are documented in local setup notes (README.md).
 
 USE hrms;
 
 -- 1. Users
 INSERT INTO users (user_id, username, password_hash, role, email, is_active, must_change_password) VALUES
   (1, 'admin',    'pbkdf2$210000$kX0AuaSXRnBY8JOdHt9QGA==$h3fWi8ipKORdhmJ7Nu0JltUbVXM4bDxEHqTxK4IMcdk=', 'ADMIN',   'admin@hrms.local',    TRUE, TRUE),
-  (2, 'dr_rao',   'pbkdf2$210000$EBrhupol21PYJ0mX991nrg==$WyFGNKvdg32tOGrm4QbPfcqikVUHzljiAcLGVouKuOw=',  'DOCTOR',  'rao@hrms.local',      TRUE, FALSE),
-  (3, 'dr_mehta', 'pbkdf2$210000$EBrhupol21PYJ0mX991nrg==$WyFGNKvdg32tOGrm4QbPfcqikVUHzljiAcLGVouKuOw=',  'DOCTOR',  'mehta@hrms.local',    TRUE, FALSE),
-  (4, 'asha_k',   'pbkdf2$210000$EBrhupol21PYJ0mX991nrg==$WyFGNKvdg32tOGrm4QbPfcqikVUHzljiAcLGVouKuOw=',  'PATIENT', 'asha.k@example.com',  TRUE, FALSE),
-  (5, 'ravi_s',   'pbkdf2$210000$EBrhupol21PYJ0mX991nrg==$WyFGNKvdg32tOGrm4QbPfcqikVUHzljiAcLGVouKuOw=',  'PATIENT', 'ravi.s@example.com',  TRUE, FALSE),
-  (6, 'meera_p',  'pbkdf2$210000$EBrhupol21PYJ0mX991nrg==$WyFGNKvdg32tOGrm4QbPfcqikVUHzljiAcLGVouKuOw=',  'PATIENT', 'meera.p@example.com', TRUE, FALSE);
+  (2, 'dr_rao',   'pbkdf2$210000$72CixgLoseSxhPQA5s260Q==$5/hcydjosGjXjiXypoi2tcaHkAXSALy/2aCX4N6gHDs=', 'DOCTOR',  'rao@hrms.local',      TRUE, FALSE),
+  (3, 'dr_mehta', 'pbkdf2$210000$suUK2aM0diYE2XkR0t39bA==$xnOObpAe8FOAkoTVEKKXBHXZ23vIGtCn7XL9RnC/KZc=', 'DOCTOR',  'mehta@hrms.local',    TRUE, FALSE),
+  (4, 'asha_k',   'pbkdf2$210000$z2OvBz0P9bmBPGr2L6tmgQ==$uK3bfDKmhj26jh6LbDISFusbUW0JqbkagCaDOAAMA9g=', 'PATIENT', 'asha.k@example.com',  TRUE, FALSE),
+  (5, 'ravi_s',   'pbkdf2$210000$Xku/9tZN5CmujsrZkUeA7A==$aDXc74ZEMjfPsr0W6RXszahCVdKm1xfnZLV+uHYL4sM=', 'PATIENT', 'ravi.s@example.com',  TRUE, FALSE),
+  (6, 'meera_p',  'pbkdf2$210000$Sr+XGMrkH+Qdt9gwOKCmag==$jvGAdWB7ArgNwuILISOCGhl02cJYj5A4y3AQ7hI/IVw=', 'PATIENT', 'meera.p@example.com', TRUE, FALSE);
 
 -- 2. Doctors
 INSERT INTO doctors (doctor_id, user_id, full_name, specialization, license_number, phone) VALUES
