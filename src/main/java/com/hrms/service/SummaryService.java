@@ -123,7 +123,9 @@ public class SummaryService {
         summary.setRecentVisits(summaryDao.findRecentVisits(patientId, null, 20));
         summary.setRecentLabs(summaryDao.findRecentLabs(patientId, null, 20));
         summary.setVaccinations(summaryDao.findVaccinations(patientId, null));
-        summary.setSharedNotes(summaryDao.findSharedNotes(patientId));
+        summary.setSharedNotes(summaryDao.findSharedNotes(patientId).stream()
+                .filter(com.hrms.model.DoctorNote::isSharedWithPatient)
+                .toList());
         return summary;
     }
 

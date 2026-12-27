@@ -19,6 +19,7 @@ import com.hrms.util.Validator;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.IntFunction;
 import java.util.logging.Level;
@@ -45,16 +46,18 @@ public class PatientWorkspaceMenu {
     public void setSummaryHandlers(BiConsumer<Patient, Integer> summaryHandler,
                                    BiConsumer<Patient, Integer> historyHandler,
                                    IntFunction<Integer> treatingDoctorSelector) {
-        this.summaryHandler = summaryHandler;
-        this.historyHandler = historyHandler;
-        this.treatingDoctorSelector = treatingDoctorSelector;
+        this.summaryHandler = Objects.requireNonNull(summaryHandler, "summaryHandler must not be null");
+        this.historyHandler = Objects.requireNonNull(historyHandler, "historyHandler must not be null");
+        this.treatingDoctorSelector = Objects.requireNonNull(
+                treatingDoctorSelector, "treatingDoctorSelector must not be null");
     }
 
     public void open(Patient patient) {
+        Objects.requireNonNull(summaryHandler, "Workspace handlers must be wired before opening.");
+        Objects.requireNonNull(historyHandler, "Workspace handlers must be wired before opening.");
+        Objects.requireNonNull(treatingDoctorSelector, "Workspace handlers must be wired before opening.");
         int doctorId = Session.currentDoctorId();
-        Integer treatingDoctorId = treatingDoctorSelector != null
-                ? treatingDoctorSelector.apply(patient.getPatientId())
-                : doctorId;
+        Integer treatingDoctorId = treatingDoctorSelector.apply(patient.getPatientId());
         if (treatingDoctorId == null) {
             return; // user chose Back during doctor selection
         }
@@ -76,10 +79,7 @@ public class PatientWorkspaceMenu {
             int choice = io.readChoice("Choice: ", 0, 11);
             try {
                 switch (choice) {
-                    case 1 -> {
-                        if (summaryHandler != null) summaryHandler.accept(patient, treatingDoctorId);
-                        else io.println("Summary view will be available in Phase 6.");
-                    }
+                    case 1 -> summaryHandler.accept(patient, treatingDoctorId);
                     case 2 -> addVisit(patient, doctorId);
                     case 3 -> addDiagnosis(patient, doctorId);
                     case 4 -> addPrescription(patient, doctorId);
@@ -88,18 +88,11 @@ public class PatientWorkspaceMenu {
                     case 7 -> addLab(patient, doctorId);
                     case 8 -> addVaccination(patient, doctorId);
                     case 9 -> notesMenu(patient, doctorId, treatingDoctorId);
-                    case 10 -> {
-                        if (historyHandler != null) historyHandler.accept(patient, treatingDoctorId);
-                        else io.println("History view will be available in Phase 6.");
-                    }
+                    case 10 -> historyHandler.accept(patient, treatingDoctorId);
                     case 11 -> {
-                        if (treatingDoctorSelector != null) {
-                            Integer next = treatingDoctorSelector.apply(patient.getPatientId());
-                            if (next != null) {
-                                treatingDoctorId = next;
-                            }
-                        } else {
-                            io.println("Doctor selection will be available in Phase 6.");
+                        Integer next = treatingDoctorSelector.apply(patient.getPatientId());
+                        if (next != null) {
+                            treatingDoctorId = next;
                         }
                     }
                     case 0 -> { return; }
@@ -247,6 +240,12 @@ public class PatientWorkspaceMenu {
         } else if (choice == 2) {
             DoctorNote n = new DoctorNote();
             n.setPatientId(patient.getPatientId());
+            if (io.confirm("Link this note to one of your visits?")) {
+                Visit linkedVisit = pickOwnVisit(patient, doctorId);
+                if (linkedVisit != null) {
+                    n.setVisitId(linkedVisit.getVisitId());
+                }
+            }
             n.setNoteText(io.readString("Note Text", true, 4000));
             n.setSharedWithPatient(io.confirm("Share with patient?"));
             int id = clinicalService.addNote(Session.currentUser(), doctorId, n);
@@ -280,8 +279,12 @@ public class PatientWorkspaceMenu {
         int id = io.readInt("Entry ID", 1, Integer.MAX_VALUE, true);
         switch (type) {
             case 1 -> {
+                Visit current = clinicalService.getOwnVisitForEdit(Session.currentUser(), doctorId, id);
+                io.println("Current Chief Complaint: " + current.getChiefComplaint());
+                io.println("Observations [current: "
+                        + (current.getObservations() != null ? current.getObservations() : "-") + "]");
                 String complaint = io.readString("Chief Complaint", true, 255);
-                String obs = io.readString("Observations (optional)", false, 2000);
+                String obs = io.readString("Observations (leave blank to keep current)", false, 2000);
                 clinicalService.editVisit(Session.currentUser(), doctorId, id, complaint, obs);
             }
             case 2 -> {
@@ -291,10 +294,15 @@ public class PatientWorkspaceMenu {
                 clinicalService.editDiagnosis(Session.currentUser(), doctorId, id, desc, DiagnosisStatus.values()[s - 1]);
             }
             case 3 -> {
+                Prescription current = clinicalService.getOwnPrescriptionForEdit(Session.currentUser(), doctorId, id);
+                io.println("Current: " + current.getDrugName() + " | Dosage: " + current.getDosage()
+                        + " | Frequency: " + current.getFrequency()
+                        + " | End Date: " + (current.getEndDate() != null ? DateUtil.formatDate(current.getEndDate()) : "-")
+                        + " | Instructions: " + (current.getInstructions() != null ? current.getInstructions() : "-"));
                 String dosage = io.readString("Dosage", true, 50);
                 String freq = io.readString("Frequency", true, 50);
-                LocalDate end = io.readDate("End Date", false, true);
-                String instr = io.readString("Instructions (optional)", false, 255);
+                LocalDate end = io.readDate("End Date (leave blank to keep current)", false, true);
+                String instr = io.readString("Instructions (leave blank to keep current)", false, 255);
                 clinicalService.editPrescription(Session.currentUser(), doctorId, id, dosage, freq, end, instr);
             }
             case 4 -> {

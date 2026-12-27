@@ -133,15 +133,29 @@ class SummaryServiceTest {
 
     @Test
     void patientOwnSummaryCombinesAllDoctorsAndSharedNotesOnly() {
+        DoctorNote shared = new DoctorNote();
+        shared.setPatientId(patient.getPatientId());
+        shared.setNoteText("Shared advice");
+        shared.setSharedWithPatient(true);
+        summaryDao.notes.add(shared);
+
+        DoctorNote priv = new DoctorNote();
+        priv.setPatientId(patient.getPatientId());
+        priv.setNoteText("Private clinician note");
+        priv.setSharedWithPatient(false);
+        summaryDao.notes.add(priv);
+
         PatientSummary summary = summaryService.patientOwnSummary(patientUser, patient.getPatientId());
         assertNull(summaryDao.lastRequestedDoctorId);
         assertEquals(1, summary.getSharedNotes().size());
+        assertEquals("Shared advice", summary.getSharedNotes().get(0).getNoteText());
     }
 
     private static class RecordingSummaryDao implements SummaryDao {
         Integer lastRequestedDoctorId;
         int lastPage;
         int lastPageSize;
+        final List<DoctorNote> notes = new java.util.ArrayList<>();
 
         @Override public List<DoctorSummary> findTreatingDoctors(int patientId) { return List.of(); }
         @Override public List<Allergy> findActiveAllergies(int patientId, Integer doctorId) {
@@ -169,10 +183,9 @@ class SummaryServiceTest {
             return List.of();
         }
         @Override public List<DoctorNote> findSharedNotes(int patientId) {
-            DoctorNote n = new DoctorNote();
-            n.setNoteText("Shared advice");
-            n.setSharedWithPatient(true);
-            return List.of(n);
+            return notes.stream()
+                    .filter(n -> n.getPatientId() == patientId && n.isSharedWithPatient())
+                    .toList();
         }
         @Override public Page<HistoryRow> findHistory(int patientId, Integer doctorId, RecordType type,
                                                       LocalDate from, LocalDate to, int page, int pageSize) {

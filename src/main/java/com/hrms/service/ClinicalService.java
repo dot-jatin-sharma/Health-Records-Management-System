@@ -76,6 +76,7 @@ public class ClinicalService {
 
         Validator.validateNotFutureDate(visit.getVisitDate(), "Visit date");
         visit.setChiefComplaint(Validator.validateRequiredText(visit.getChiefComplaint(), "Chief complaint", 255));
+        visit.setObservations(Validator.validateOptionalText(visit.getObservations(), "Observations", 2000));
         Validator.validateVitals(visit.getTemperatureC(), visit.getBpSystolic(), visit.getBpDiastolic(),
                 visit.getPulse(), visit.getWeightKg(), visit.getHeightCm());
         visit.setDoctorId(doctorId);
@@ -289,18 +290,50 @@ public class ClinicalService {
     }
 
     /**
-     * Lists notes of the selected treating doctor for a patient (Workspace option 9).
+     * Lists notes of the selected treating doctor; private notes are visible only to their author
+     * (Workspace option 9, BR-13).
      */
     public List<DoctorNote> listNotesByDoctor(User actingUser, int doctorId, int patientId, int treatingDoctorId) {
         requireOwnDoctor(actingUser, doctorId);
         accessPolicy.requireDoctorAccess(doctorId, patientId);
         auditService.record(actingUser.getUserId(), patientId, AuditAction.VIEW_NOTES,
                 "doctor", treatingDoctorId, "treatingDoctorId=" + treatingDoctorId);
-        return noteDao.findByPatientAndDoctor(patientId, treatingDoctorId);
+        List<DoctorNote> notes = noteDao.findByPatientAndDoctor(patientId, treatingDoctorId);
+        if (doctorId != treatingDoctorId) {
+            return notes.stream().filter(DoctorNote::isSharedWithPatient).toList();
+        }
+        return notes;
     }
 
     /**
-     * Edits an existing visit authored by this doctor (FR-5.5, BR-08, T7).
+     * Loads an own visit for editing in the UI (FR-5.5, BR-08).
+     */
+    public Visit getOwnVisitForEdit(User actingUser, int doctorId, int visitId) {
+        requireOwnDoctor(actingUser, doctorId);
+        Visit existing = visitDao.findById(visitId).orElseThrow(() -> new NotFoundException("Visit not found."));
+        accessPolicy.requireDoctorAccess(doctorId, existing.getPatientId());
+        accessPolicy.requireOwnEntry(doctorId, existing.getDoctorId());
+        return existing;
+    }
+
+    /**
+     * Loads an own prescription for editing in the UI (FR-5.5, BR-08).
+     */
+    public Prescription getOwnPrescriptionForEdit(User actingUser, int doctorId, int prescriptionId) {
+        requireOwnDoctor(actingUser, doctorId);
+        Prescription existing = prescriptionDao.findById(prescriptionId)
+                .orElseThrow(() -> new NotFoundException("Prescription not found."));
+        int authorId = prescriptionDao.findAuthorDoctorId(prescriptionId)
+                .orElseThrow(() -> new NotFoundException("Prescription not found."));
+        int patientId = prescriptionDao.findPatientId(prescriptionId)
+                .orElseThrow(() -> new NotFoundException("Prescription not found."));
+        accessPolicy.requireDoctorAccess(doctorId, patientId);
+        accessPolicy.requireOwnEntry(doctorId, authorId);
+        return existing;
+    }
+
+    /**
+     * Edits an existing visit authored by this doctor, preserving existing observations if blank (FR-5.5, BR-08, T7).
      */
     public void editVisit(User actingUser, int doctorId, int visitId, String complaint, String observations) {
         requireOwnDoctor(actingUser, doctorId);
@@ -309,8 +342,10 @@ public class ClinicalService {
         accessPolicy.requireOwnEntry(doctorId, existing.getDoctorId());
 
         String cleanComplaint = Validator.validateRequiredText(complaint, "Chief complaint", 255);
+        String validatedObs = Validator.validateOptionalText(observations, "Observations", 2000);
+        String effectiveObs = validatedObs != null ? validatedObs : existing.getObservations();
         txRunner.run(conn -> {
-            visitDao.update(conn, visitId, cleanComplaint, observations);
+            visitDao.update(conn, visitId, cleanComplaint, effectiveObs);
             auditService.recordInTx(conn, actingUser.getUserId(), existing.getPatientId(),
                     AuditAction.UPDATE_ENTRY, "VISIT", visitId, "VISIT#" + visitId + ":chief_complaint,observations");
             return null;
@@ -358,11 +393,13 @@ public class ClinicalService {
 
         String cleanDosage = Validator.validateRequiredText(dosage, "Dosage", 50);
         String cleanFreq = Validator.validateRequiredText(frequency, "Frequency", 50);
-        Validator.validatePrescriptionDates(existing.getStartDate(), endDate);
-        String cleanInstr = Validator.validateOptionalText(instructions, "Instructions", 255);
+        LocalDate effectiveEndDate = endDate != null ? endDate : existing.getEndDate();
+        Validator.validatePrescriptionDates(existing.getStartDate(), effectiveEndDate);
+        String validatedInstr = Validator.validateOptionalText(instructions, "Instructions", 255);
+        String effectiveInstr = validatedInstr != null ? validatedInstr : existing.getInstructions();
 
         txRunner.run(conn -> {
-            prescriptionDao.update(conn, prescriptionId, cleanDosage, cleanFreq, endDate, cleanInstr);
+            prescriptionDao.update(conn, prescriptionId, cleanDosage, cleanFreq, effectiveEndDate, effectiveInstr);
             auditService.recordInTx(conn, actingUser.getUserId(), patientId,
                     AuditAction.UPDATE_ENTRY, "PRESCRIPTION", prescriptionId,
                     "PRESCRIPTION#" + prescriptionId + ":dosage,frequency,end_date,instructions");

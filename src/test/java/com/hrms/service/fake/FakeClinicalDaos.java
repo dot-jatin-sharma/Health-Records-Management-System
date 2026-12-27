@@ -120,7 +120,14 @@ public class FakeClinicalDaos {
             allergies.add(a);
             return a.getAllergyId();
         }
-        @Override public void update(Connection conn, Allergy a) {}
+        @Override public void update(Connection conn, Allergy a) {
+            findById(a.getAllergyId()).ifPresent(existing -> {
+                existing.setSubstance(a.getSubstance());
+                existing.setReaction(a.getReaction());
+                existing.setSeverity(a.getSeverity());
+                existing.setActive(a.isActive());
+            });
+        }
     }
 
     public static class FakeConditionDao implements ConditionDao {
@@ -134,7 +141,14 @@ public class FakeClinicalDaos {
             conditions.add(c);
             return c.getConditionId();
         }
-        @Override public void update(Connection conn, ChronicCondition c) {}
+        @Override public void update(Connection conn, ChronicCondition c) {
+            findById(c.getConditionId()).ifPresent(existing -> {
+                existing.setConditionName(c.getConditionName());
+                existing.setDiagnosedDate(c.getDiagnosedDate());
+                existing.setActive(c.isActive());
+                existing.setRemarks(c.getRemarks());
+            });
+        }
     }
 
     public static class FakeLabDao implements LabDao {

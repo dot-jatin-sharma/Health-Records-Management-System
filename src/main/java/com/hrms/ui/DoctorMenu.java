@@ -2,7 +2,6 @@ package com.hrms.ui;
 
 import com.hrms.exception.AccessDeniedException;
 import com.hrms.exception.AppException;
-import com.hrms.exception.NotFoundException;
 import com.hrms.model.Patient;
 import com.hrms.model.User;
 import com.hrms.service.AccessPolicy;
@@ -11,7 +10,6 @@ import com.hrms.service.ConsentService;
 import com.hrms.service.PatientService;
 import com.hrms.util.DateUtil;
 import com.hrms.util.Session;
-import com.hrms.util.Validator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -138,12 +136,8 @@ public class DoctorMenu {
     }
 
     private Patient findPatientByExactCode() {
-        String code = Validator.validateRequiredText(
-                io.readString("Patient ID (e.g. PAT-000001)", true, 15), "Patient ID", 15);
-        return patientService.search(Session.currentUser(), Session.currentDoctorId(), code).stream()
-                .filter(p -> code.equalsIgnoreCase(p.getPatientCode()))
-                .findFirst()
-                .orElseThrow(() -> new NotFoundException("No matching record found."));
+        String code = io.readString("Patient ID (e.g. PAT-000001)", true, 15);
+        return patientService.findMinimalByCode(Session.currentUser(), Session.currentDoctorId(), code);
     }
 
     private void changePassword() {

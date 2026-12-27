@@ -63,6 +63,23 @@ public class PatientService {
     }
 
     /**
+     * Looks up a patient by exact code for a doctor without requiring an active grant,
+     * returning only non-sensitive summary fields (FR-7.1, A11).
+     */
+    public Patient findMinimalByCode(User actingUser, int doctorId, String code) {
+        accessPolicy.requireRole(actingUser, Role.DOCTOR);
+        Doctor ownDoctor = doctorDao.findByUserId(actingUser.getUserId())
+                .orElseThrow(() -> new AccessDeniedException("Doctor profile not found."));
+        if (ownDoctor.getDoctorId() != doctorId) {
+            throw new AccessDeniedException("Doctor ID does not match the logged-in user.");
+        }
+        String trimmed = Validator.validateRequiredText(code, "Patient ID", 15);
+        Patient patient = patientDao.findByCode(trimmed)
+                .orElseThrow(() -> new NotFoundException("No matching record found."));
+        return sanitizeForSearch(patient);
+    }
+
+    /**
      * Searches patients by exact code, partial name, or partial phone for doctors,
      * returning only non-sensitive summary fields (FR-7.1, A11).
      */

@@ -177,6 +177,9 @@ public class Main {
                     RecordType type = RecordType.values()[t - 1];
                     LocalDate from = io.readDate("From Date", false, true);
                     LocalDate to = io.readDate("To Date", false, true);
+                    if ((from != null || to != null) && (type == RecordType.ALL || type == RecordType.ALLERGY)) {
+                        io.println("Note: Allergies do not have a recorded date and are omitted when a date filter is applied.");
+                    }
                     String[] headers = {"Type", "ID", "Date", "Summary"};
                     Pager.browse(io, "FULL HISTORY", headers,
                             page -> summaryService.history(

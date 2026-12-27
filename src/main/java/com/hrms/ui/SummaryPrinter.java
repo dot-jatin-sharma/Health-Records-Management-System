@@ -78,11 +78,12 @@ public final class SummaryPrinter {
     }
 
     public static void printRecentVisits(ConsoleIO io, List<Visit> visits) {
-        io.println("--- LAST 5 VISITS ---");
         if (visits.isEmpty()) {
+            io.println("--- RECENT VISITS ---");
             io.println("(None)");
             return;
         }
+        io.println(visits.size() == 1 ? "--- LAST 1 VISIT ---" : "--- LAST " + visits.size() + " VISITS ---");
         for (Visit v : visits) {
             String dx = v.getDiagnosesSummary() != null && !v.getDiagnosesSummary().isBlank()
                     ? v.getDiagnosesSummary()
