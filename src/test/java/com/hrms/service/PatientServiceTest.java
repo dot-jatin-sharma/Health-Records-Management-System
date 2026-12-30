@@ -213,6 +213,21 @@ class PatientServiceTest {
     }
 
     @Test
+    void findMinimalByCodeReturnsExactMatchSanitizedAndChecksDoctorIdentity() {
+        assertThrows(AccessDeniedException.class,
+                () -> patientService.findMinimalByCode(doctorUser, doctor.getDoctorId() + 1, "PAT-000001"));
+
+        Patient hit = patientService.findMinimalByCode(doctorUser, doctor.getDoctorId(), "PAT-000001");
+        assertEquals("PAT-000001", hit.getPatientCode());
+        assertEquals("Asha Kumar", hit.getFullName());
+        assertNull(hit.getEmail());
+        assertNull(hit.getPhone());
+        assertNull(hit.getAddress());
+        assertNull(hit.getEmergencyContactName());
+        assertNull(hit.getEmergencyContactPhone());
+    }
+
+    @Test
     void updateContactAuditsOnlyActuallyChangedFieldsIncludingClearedOptionalFields() {
         // Keep email & phone identical; clear address and emergency contact fields
         ContactUpdate upd = new ContactUpdate();
